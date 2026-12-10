@@ -9,7 +9,7 @@ compares each one's per-token values with the reference.
 
 Run while the server is up (GPU 1), with the reference on another GPU:
     cd apps/inference
-    CUDA_VISIBLE_DEVICES=2 HF_HUB_OFFLINE=1 UV_NO_SYNC=1 uv run python ../../nxiros_guides/spikes/verify_transcoders.py \\
+    CUDA_VISIBLE_DEVICES=2 HF_HUB_OFFLINE=1 UV_NO_SYNC=1 uv run python ../../nxiros_guides/checks/verify_transcoders.py \\
         --image /path/to/image.b64 --layers 5,10,20
 """
 

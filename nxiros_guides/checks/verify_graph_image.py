@@ -9,7 +9,7 @@ Gemma 3 4B IT with the xai_toolkit top-k transcoders exported to circuit-tracer'
 3. A graph attributes end to end, and the image positions' input nodes carry influence.
 
     cd apps/graph
-    CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 uv run --no-sync python ../../nxiros_guides/spikes/spike_3_graph_image.py
+    CUDA_VISIBLE_DEVICES=1 HF_HUB_OFFLINE=1 uv run --no-sync python ../../nxiros_guides/checks/verify_graph_image.py
 """
 
 from __future__ import annotations
