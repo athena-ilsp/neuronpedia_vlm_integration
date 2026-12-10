@@ -17,11 +17,10 @@ export type InferenceActivationAllResponse = {
   tokens: string[];
   result: InferenceActivationAllResult[];
   sortIndexes?: number[];
-  // Present for an image search: where the image's placeholder tokens are in `tokens`.
   image?: ActivationImage;
 };
 
-// The image a search ran with, kept beside its token positions so results can draw patches.
+// The image a search ran with, and where its tokens are.
 export type InferenceSearchImage = {
   imageBase64: string;
   info: ActivationImage;

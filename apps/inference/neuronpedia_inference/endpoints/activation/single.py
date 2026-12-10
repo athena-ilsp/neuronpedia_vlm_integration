@@ -77,8 +77,7 @@ async def activation_single(
         # this is not exactly correct, but sometimes the SAE doesn't have the prepend_bos flag set
         # prepend_bos = sae.cfg.metadata.prepend_bos or model.cfg.tokenizer_prepends_bos
         prepend_bos = False
-        # if the prompt doesn't start with the bos, prepend it. An image prompt is chat-formatted
-        # by the processor, whose template carries the BOS itself.
+        # if the prompt doesn't start with the bos, prepend it (an image prompt's template has its own)
         bos_token = model.tokenizer.bos_token
         if request.image_base64 is None and bos_token and not prompt.startswith(bos_token):
             prompt = bos_token + prompt

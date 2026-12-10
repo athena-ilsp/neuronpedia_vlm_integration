@@ -999,8 +999,7 @@ export function GraphProvider({
               index: node.featureDetailNP.index,
             }),
           })
-            // A feature with no stored activations (e.g. a locally registered stub) answers with an
-            // error body; keep the prefetched ones rather than replacing them with that.
+            // A feature with no stored activations (a local stub) returns an error; keep the prefetched ones.
             .then(async (response) => (response.ok ? response.json() : null))
             .then((acts: ActivationWithPartialRelations[] | null) => {
               if (node?.featureDetailNP && Array.isArray(acts)) {

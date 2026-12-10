@@ -260,8 +260,6 @@ def test_estimate_tokens_never_underestimates_and_respects_the_limit():
 
 
 def test_an_image_request_is_costed_at_the_token_limit():
-    """An image expands into placeholder tokens the prompt text does not show, so its cost cannot
-    come from the text length; the limit the expanded prompt is checked against bounds it."""
     with_image = activation_all_cost(_all_request(prompt="hi", image_base64="aGk="))
     longest_text = activation_all_cost(_all_request(prompt="x" * 100_000))
     short_text = activation_all_cost(_all_request(prompt="hi"))

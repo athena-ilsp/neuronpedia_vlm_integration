@@ -910,11 +910,7 @@ async def initialize(
         # Before anything reaches the GPU: args.device is still the *requested* device
         # here (select_backend resolves it below), which is what decides whether a
         # too-old driver is fatal or merely worth a warning.
-        #
-        # ALLOW_CUDA_MINOR_MISMATCH=1 skips the check for hosts whose driver is one CUDA *minor*
-        # behind the torch build (e.g. driver 12.4 with a cu126 torch on consumer GPUs that cannot
-        # use the forward-compat driver). CUDA minor-version compatibility covers that case for
-        # the eager backend; vLLM's own wheels still need their CUDA major, so this is eager-only.
+        # ALLOW_CUDA_MINOR_MISMATCH=1 skips it for a driver one CUDA minor behind torch (eager only).
         if os.getenv("ALLOW_CUDA_MINOR_MISMATCH", "").strip().lower() in {"1", "true", "yes"}:
             logger.warning("ALLOW_CUDA_MINOR_MISMATCH set: skipping the CUDA driver preflight check")
         else:

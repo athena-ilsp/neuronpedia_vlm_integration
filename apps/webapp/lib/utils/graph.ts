@@ -33,8 +33,7 @@ export const getEstimatedTimeFromNumTokens = (numTokens: number, slower: boolean
   11.2 * Math.log2(Math.max(numTokens, 4)) - 7 + (slower ? 20 : 0) + (isLorsa ? 20 : 0);
 export const GRAPH_MAX_TOKENS = 64;
 export const GRAPH_GENERATION_ENABLED_MODELS = ['gemma-2-2b', 'gemma-3-4b-it', 'qwen3-4b', 'qwen3-1.7b'];
-// Models whose graph server can attribute an image + text prompt (vision-language models served
-// with the interp_engine backend). Only these get an image picker when generating a graph.
+// Models whose graph server takes image prompts; only these get an image picker.
 export const GRAPH_IMAGE_INPUT_MODELS = ['gemma-3-4b-it'];
 
 export const LORSA_MODELS = ['qwen3-1.7b'];
@@ -115,8 +114,6 @@ export const graphGenerateSchemaClient = yup.object({
     .nullable(),
   modelId: yup.string().min(1, 'Model is required.').oneOf(GRAPH_GENERATION_ENABLED_MODELS).required(),
   sourceSetName: yup.string().nullable(),
-  // A base64 image (or data URL) for a vision-language model, placed where its chat template puts
-  // an image. The graph server refuses it unless it serves an image-capable model.
   imageBase64: yup.string().max(GRAPH_MAX_IMAGE_BASE64_CHARS, 'Images must be smaller than 20 MB.').optional(),
   maxNLogits: yup
     .number()
@@ -191,8 +188,7 @@ export const getGraphTokenize = async (
   // string via the model's real chat template (no frontend chat templating);
   // the rendered string is returned as `prompt`.
   messages?: GraphChatMessage[] | null,
-  // An image shown to a vision-language model ahead of the text; its patch tokens are in
-  // `input_tokens` of the response.
+  // Optional image; its patch tokens appear in the response's `input_tokens`.
   imageBase64?: string,
 ): Promise<GraphTokenizeResponse> => {
   const action = 'forward-pass';
@@ -304,7 +300,7 @@ export const generateGraphAndUploadToS3 = async (
   // via the model's real chat template (the generated graph's metadata.prompt
   // holds the rendered string, which is what gets stored).
   messages?: GraphChatMessage[] | null,
-  // An image for a vision-language model; the graph's metadata.image_input then describes it.
+  // Optional image; described in the graph's metadata.image_input.
   imageBase64?: string,
 ) => {
   const action = 'generate-graph';

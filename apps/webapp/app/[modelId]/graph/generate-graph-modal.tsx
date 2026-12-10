@@ -60,7 +60,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactTextareaAutosize from 'react-textarea-autosize';
 
 import ImageInput from '@/components/inference-searcher/image-input';
-import { imagePositionsFromTokens, textTokenCount, tokenChips } from '@/lib/utils/image-prompt';
+import { chipLabel, imagePositionsFromTokens, textTokenCount, tokenChips } from '@/lib/utils/image-prompt';
 import { ChatMessage } from '@/lib/utils/steer';
 
 // Sentinel for the "every graph host was busy" case, which reaches us as a 503
@@ -216,9 +216,12 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
   const [countdownTime, setCountdownTime] = useState<number | null>(null);
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   const [chatPrompts, setChatPrompts] = useState<ChatMessage[]>([]);
-  // An image for a vision-language model (a data URL), shown to it ahead of the text.
+  // Optional image (data URL) for a vision-language model.
   const [image, setImage] = useState<string | undefined>(undefined);
   const imageInputSupported = GRAPH_IMAGE_INPUT_MODELS.includes(selectedModelId || '');
+  const numImagePatches = graphTokenizeResponse
+    ? imagePositionsFromTokens(graphTokenizeResponse.input_tokens).length
+    : 0;
   const [tokenizeError, setTokenizeError] = useState<string | null>(null);
   const [parsedChatKey, setParsedChatKey] = useState<string | null>(null);
 
@@ -372,8 +375,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
           setEndsWithSpace((data.prompt ?? prompt).endsWith(' '));
           setGraphTokenizeResponse(data);
           if (data.input_tokens && imageBase64) {
-            // Image graphs are bounded by the graph server's feature-node cap rather than by the
-            // prompt length: about 3.5 minutes on gemma-3-4b-it.
+            // Image graphs are bounded by the server's feature-node cap, not the prompt length.
             setEstimatedTime(IMAGE_GRAPH_ESTIMATED_SECONDS);
           } else if (data.input_tokens) {
             setEstimatedTime(
@@ -1407,8 +1409,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                           <div className="forceShowScrollBar mx-0 mb-2 mt-1 max-h-full flex-1 overflow-y-scroll text-xs text-slate-500">
                             <div className="text-[8px] font-medium uppercase text-slate-500">
                               {textTokenCount(graphTokenizeResponse.input_tokens)} TOKENS
-                              {imagePositionsFromTokens(graphTokenizeResponse.input_tokens).length > 0 &&
-                                ` + ${imagePositionsFromTokens(graphTokenizeResponse.input_tokens).length} IMAGE PATCHES`}
+                              {numImagePatches > 0 && ` + ${numImagePatches} IMAGE PATCHES`}
                             </div>
                             <div className="">
                               {(() => {
@@ -1430,24 +1431,18 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
 
                                 return tokenGroups.map((group, groupIdx) => (
                                   <div key={groupIdx} className="flex flex-wrap">
-                                    {group.map((chip, idx) =>
-                                      chip.imagePatches > 0 ? (
-                                        <span
-                                          key={`image-${groupIdx}-${idx}`}
-                                          title={`${chip.imagePatches} image patch tokens`}
-                                          className="mx-0.5 my-0.5 rounded bg-sky-100 px-[5px] py-[1px] font-mono text-[10px] text-sky-700"
-                                        >
-                                          {chip.token} ×{chip.imagePatches}
-                                        </span>
-                                      ) : (
-                                        <span
-                                          key={`${chip.token}-${groupIdx}-${idx}`}
-                                          className="mx-0.5 my-0.5 rounded bg-slate-200 px-[5px] py-[1px] font-mono text-[10px] text-slate-700"
-                                        >
-                                          {chip.token.replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
-                                        </span>
-                                      ),
-                                    )}
+                                    {group.map((chip, idx) => (
+                                      <span
+                                        key={`${chip.token}-${groupIdx}-${idx}`}
+                                        className={`mx-0.5 my-0.5 rounded px-[5px] py-[1px] font-mono text-[10px] ${
+                                          chip.imagePatches > 0
+                                            ? 'bg-sky-100 text-sky-700'
+                                            : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        {chipLabel(chip).replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
+                                      </span>
+                                    ))}
                                     {/\n/.test(group[group.length - 1].token) && <br />}
                                   </div>
                                 ));

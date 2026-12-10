@@ -221,9 +221,7 @@ else:
 
 LIMIT_TOKENS = int(os.getenv("TOKEN_LIMIT", "64"))
 OFFLOAD = get_offload()
-# The Neuronpedia source set a circuit-tracer graph's features belong to (e.g. `xai-tc-topk64-16x`).
-# Written into the graph as `feature_details.neuronpedia_source_set`, which is what the webapp looks
-# feature dashboards up by when the transcoder set is not one of the published ones it knows.
+# Source set the graph's features link to (e.g. `xai-tc-topk64-16x`), for transcoder sets the webapp doesn't know.
 NP_TRANSCODER_SOURCE_SET = os.getenv("NP_TRANSCODER_SOURCE_SET") or None
 UPDATE_INTERVAL = int(os.getenv("UPDATE_INTERVAL", "1000"))
 
@@ -558,11 +556,7 @@ def ensure_bos_for_circuit_tracer(prompt: str) -> str:
 
 
 def image_prompt_for(prompt: str, image_base64: str) -> ImagePrompt:
-    """Build an image + text prompt for circuit-tracer, or refuse with a 400.
-
-    ``prompt`` is the chat-templated text the webapp sent; the image goes where the model's own
-    template would put it. Only the interp_engine backend can merge an image into attribution.
-    """
+    """The image + text prompt for circuit-tracer, or a 400 (interp_engine backend only)."""
     if ATTRIBUTION_ENGINE != "circuit-tracer" or MODEL_ENGINE != "interp_engine":
         raise HTTPException(
             status_code=400,
@@ -1074,16 +1068,15 @@ async def generate_graph(req_data: GraphGenerationRequest):
             )
 
         batch_size = req_data.batch_size
-        if req_data.image_base64:
+        max_feature_nodes = req_data.max_feature_nodes
+        if req_data.image_base64:  # image graphs hold every feature at every patch: cap them
             batch_size = min(batch_size, IMAGE_MAX_BATCH_SIZE)
+            max_feature_nodes = min(max_feature_nodes, IMAGE_MAX_FEATURE_NODES)
         max_n_logits = req_data.max_n_logits
         desired_logit_prob = req_data.desired_logit_prob
         node_threshold = req_data.node_threshold
         edge_threshold = req_data.edge_threshold
         slug_identifier = req_data.slug_identifier or f"generated-{int(time.time())}"
-        max_feature_nodes = req_data.max_feature_nodes
-        if req_data.image_base64:
-            max_feature_nodes = min(max_feature_nodes, IMAGE_MAX_FEATURE_NODES)
         print(f"Thread {threading.get_ident()}: Processing request for prompt: '{prompt[:50]}...' with parameters:")
         print(f"  model_id: {requested_model_id}")
         print(f"  batch_size: {batch_size}")
@@ -1102,7 +1095,7 @@ async def generate_graph(req_data: GraphGenerationRequest):
 
             image = image_prompt_for(prompt, req_data.image_base64) if req_data.image_base64 else None
             try:
-                # The limit is on the text: an image adds a fixed number of tokens (256 on Gemma 3).
+                # The token limit counts text only.
                 tokens = (
                     image.input_ids[: image.text_token_count]
                     if image is not None
@@ -1168,7 +1161,7 @@ async def generate_graph(req_data: GraphGenerationRequest):
             print(f"Thread {threading.get_ident()} (worker): Attribution Time: {attribution_time_ms:.2f}ms")
             print("output model created")
 
-            # Extra metadata the circuit-tracer output model has no field for.
+            # Metadata the circuit-tracer output model has no field for.
             extra_metadata: dict[str, Any] = {}
             if NP_TRANSCODER_SOURCE_SET:
                 extra_metadata["feature_details"] = {"neuronpedia_source_set": NP_TRANSCODER_SOURCE_SET}

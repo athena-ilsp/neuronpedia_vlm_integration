@@ -72,7 +72,6 @@ export default function GraphWrapper({ hasSlug, showGenerateModal }: { hasSlug: 
             ) : selectedMetadataGraph ? (
               <div className="flex h-full max-h-full w-full flex-col">
                 <div className="flex h-[50%] max-h-[50%] min-h-[50%] w-full flex-row pb-2">
-                  {/* Only for a graph of an image prompt; renders nothing otherwise. */}
                   <ImagePatchView />
                   <LinkGraph />
                   <GraphNodeConnections />

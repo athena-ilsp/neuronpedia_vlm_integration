@@ -1,33 +1,14 @@
-"""Convert xai_toolkit SAE / transcoder checkpoints into SAELens folders for Neuronpedia.
+"""Convert xai_toolkit SAE / transcoder checkpoints into SAELens folders for Neuronpedia inference.
 
-xai_toolkit (model-agnostic sparse-coder training) saves one checkpoint per layer as
-``run_dir/layer_{L}/checkpoint_step_{K}/sae_model/{config.json, model.safetensors}``; released sets
-(e.g. on Hugging Face) are flattened to ``run_dir/layer_{L}/{config.json, model.safetensors}``.
-Both are read. This writes
-each as a SAELens folder (``cfg.json`` + ``sae_weights.safetensors``) that inference loads through
-``apps/inference/neuronpedia_inference/extra_saes.yaml``, plus the registry entry to paste there.
+Reads ``layer_N/checkpoint_step_K/sae_model/`` (training runs) or ``layer_N/`` (released sets).
+Biases are folded exactly and each layer is checked against the xai_toolkit forward:
 
-The weights are re-expressed exactly, not approximated, and every layer is checked against the
-xai_toolkit forward before it is written:
+    b_enc' = b_enc - b_centering @ W_enc
+    b_dec' = b_dec + b_centering (SAE) | b_dec_out (transcoder)
+    top-k reconstruction_scale is folded into W_dec and b_dec'
 
-    xai_toolkit                                   SAELens (apply_b_dec_to_input=False)
-    encode  relu((x - b_centering) W_enc + b_enc)   relu(x W_enc + b_enc'),  b_enc' = b_enc - b_centering W_enc
-    SAE     decode  f W_dec + b_dec + b_centering    f W_dec + b_dec',  b_dec' = b_dec + b_centering
-    TC      decode  f W_dec + b_dec_out              f W_dec + b_dec',  b_dec' = b_dec_out
-    top-k   output scaled by reconstruction_scale   folded into W_dec and b_dec'
-
-SAELens has no top-k transcoder, so one with d_in == d_out (an MLP transcoder) becomes a TopKSAE:
-encode and decode are the same arithmetic, exactly. Its output hook is kept as ``hook_name_out``
-in the metadata. Neuronpedia encodes at ``hook_name`` and, like for every transcoder it serves,
-steers there too -- the decoder actually writes at ``hook_name_out``, so steering a transcoder is
-approximate while activations are exact. BatchTopK (``batch_topk``) is refused: its inference cut is
-a learned threshold, not a per-token top-k.
-
-Hook names: xai_toolkit's ``hook_point`` is the INPUT of a module and ``out_hook_point`` its
-OUTPUT. They are mapped to the TransformerLens-style names Neuronpedia's engine adapter resolves.
-The distinction that matters on sandwich-norm models (Gemma 2/3): the raw MLP output is
-``blocks.L.mlp.hook_out`` (engine ``mlp_out``), while ``blocks.L.hook_mlp_out`` is the output
-AFTER ``post_feedforward_layernorm`` (engine ``mlp_out_post``) -- a different tensor.
+A top-k transcoder with d_in == d_out is saved as a TopKSAE (same math; SAELens has no top-k
+transcoder), with its output hook kept as ``hook_name_out``.
 """
 
 from __future__ import annotations
@@ -52,10 +33,8 @@ CONFIG_NAME = "config.json"
 WEIGHTS_SAFE_NAME = "model.safetensors"
 WEIGHTS_PT_NAME = "pytorch_model.bin"
 
-#: (module name inside a decoder layer, side) -> the TransformerLens-style name the engine maps.
-#: ``in`` is the module's input (xai_toolkit ``hook_point``), ``out`` its output (``out_hook_point``).
-#: Norm names are Gemma's; a family whose norms play other roles (Qwen's post_attention_layernorm is
-#: its MLP read norm) is not guessed at -- pass --hook-name / --hook-name-out instead.
+# (module, side) -> Neuronpedia hook. "in" is xai_toolkit's hook_point, "out" its out_hook_point.
+# On Gemma, the raw MLP output (mlp.hook_out) and the post-norm one (hook_mlp_out) differ.
 HOOK_TABLE: dict[tuple[str, str], str] = {
     ("mlp", "in"): "blocks.{layer}.mlp.hook_in",
     ("pre_feedforward_layernorm", "out"): "blocks.{layer}.mlp.hook_in",
@@ -69,8 +48,6 @@ _LAYER_MODULE = re.compile(r"(?:^|\.)layers\.(\d+)\.(\w+)$")
 
 @dataclass(frozen=True)
 class Checkpoint:
-    """One xai_toolkit checkpoint, read without importing xai_toolkit."""
-
     path: Path
     config: dict[str, Any]
     tensors: dict[str, torch.Tensor]
@@ -85,17 +62,11 @@ class Checkpoint:
 
 
 def find_checkpoint(run_dir: Path, layer: int, step: str) -> Path:
-    """The folder holding ``config.json`` for ``layer``.
-
-    ``run_dir/layer_{L}`` itself for a flattened release, else
-    ``run_dir/layer_{L}/checkpoint_step_{K}/sae_model``, the layout xai_toolkit's loader reads.
-    """
+    """The folder holding ``config.json`` for ``layer``."""
     layer_dir = run_dir / f"layer_{layer}"
     if (layer_dir / CONFIG_NAME).exists():
         if step != "latest":
-            raise ValueError(
-                f"{layer_dir} is a flattened release with one checkpoint; omit --checkpoint-step"
-            )
+            raise ValueError(f"{layer_dir} is a flattened release with one checkpoint; omit --checkpoint-step")
         return layer_dir
     steps = sorted(
         (d for d in layer_dir.glob("checkpoint_step_*") if d.is_dir()),
@@ -111,11 +82,7 @@ def find_checkpoint(run_dir: Path, layer: int, step: str) -> Path:
 
 
 def available_layers(run_dir: Path) -> list[int]:
-    return sorted(
-        int(d.name.removeprefix("layer_"))
-        for d in run_dir.glob("layer_*")
-        if d.is_dir()
-    )
+    return sorted(int(d.name.removeprefix("layer_")) for d in run_dir.glob("layer_*") if d.is_dir())
 
 
 def read_checkpoint(model_dir: Path) -> Checkpoint:
@@ -123,28 +90,17 @@ def read_checkpoint(model_dir: Path) -> Checkpoint:
     if (model_dir / WEIGHTS_SAFE_NAME).exists():
         tensors = load_file(str(model_dir / WEIGHTS_SAFE_NAME), device="cpu")
     elif (model_dir / WEIGHTS_PT_NAME).exists():
-        tensors = torch.load(
-            model_dir / WEIGHTS_PT_NAME, map_location="cpu", weights_only=True
-        )
+        tensors = torch.load(model_dir / WEIGHTS_PT_NAME, map_location="cpu", weights_only=True)
     else:
-        raise FileNotFoundError(
-            f"no {WEIGHTS_SAFE_NAME} or {WEIGHTS_PT_NAME} in {model_dir}"
-        )
-    return Checkpoint(
-        path=model_dir,
-        config=config,
-        tensors={k: v.float() for k, v in tensors.items()},
-    )
+        raise FileNotFoundError(f"no {WEIGHTS_SAFE_NAME} or {WEIGHTS_PT_NAME} in {model_dir}")
+    return Checkpoint(path=model_dir, config=config, tensors={k: v.float() for k, v in tensors.items()})
 
 
 def neuronpedia_hook(toolkit_hook: str, side: str) -> tuple[int, str]:
-    """``(layer, TransformerLens-style hook)`` for an xai_toolkit hook point on ``side`` of its module."""
-    module_path = toolkit_hook.rsplit(".hook_", 1)[0]
-    match = _LAYER_MODULE.search(module_path)
+    """``(layer, Neuronpedia hook)`` for an xai_toolkit hook point on the ``in``/``out`` side of its module."""
+    match = _LAYER_MODULE.search(toolkit_hook.rsplit(".hook_", 1)[0])
     if match is None:
-        raise ValueError(
-            f"{toolkit_hook!r} does not name a module inside a decoder layer (`...layers.N.<module>`)"
-        )
+        raise ValueError(f"{toolkit_hook!r} does not name a module inside a decoder layer (`...layers.N.<module>`)")
     layer, module = int(match.group(1)), match.group(2)
     template = HOOK_TABLE.get((module, side))
     if template is None:
@@ -155,15 +111,12 @@ def neuronpedia_hook(toolkit_hook: str, side: str) -> tuple[int, str]:
     return layer, template.format(layer=layer)
 
 
-def reference_forward(
-    ckpt: Checkpoint, x: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """xai_toolkit's forward (models.SAE / models.Transcoder), from the raw tensors: (acts, output)."""
+def reference_forward(ckpt: Checkpoint, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """xai_toolkit's forward from the raw tensors: ``(acts, output)``."""
     t = ckpt.tensors
     acts = torch.relu((x - t["b_centering"]) @ t["W_enc"] + t["b_enc"])
     if ckpt.use_topk:
-        k = int(ckpt.config["top_k"])
-        values, indices = acts.topk(k, dim=-1)
+        values, indices = acts.topk(int(ckpt.config["top_k"]), dim=-1)
         acts = torch.zeros_like(acts).scatter(-1, indices, values)
     if ckpt.is_transcoder:
         out = acts @ t["W_dec"] + t["b_dec_out"]
@@ -175,13 +128,9 @@ def reference_forward(
 
 
 def saelens_state(ckpt: Checkpoint) -> dict[str, torch.Tensor]:
-    """The four SAELens tensors that reproduce ``reference_forward`` exactly (see module docstring)."""
+    """SAELens weights that reproduce ``reference_forward`` (see the module docstring)."""
     t = ckpt.tensors
-    scale = (
-        t["reconstruction_scale"]
-        if ckpt.use_topk and "reconstruction_scale" in t
-        else torch.ones(1)
-    )
+    scale = t["reconstruction_scale"] if ckpt.use_topk and "reconstruction_scale" in t else torch.ones(1)
     out_bias = t["b_dec_out"] if ckpt.is_transcoder else t["b_dec"] + t["b_centering"]
     return {
         "W_enc": t["W_enc"].contiguous(),
@@ -192,9 +141,14 @@ def saelens_state(ckpt: Checkpoint) -> dict[str, torch.Tensor]:
 
 
 def build_saelens(ckpt: Checkpoint, metadata: dict[str, Any]) -> SAE[Any]:
-    """The SAELens object for ``ckpt``: StandardSAE, TopKSAE, or Transcoder."""
     d_in, d_sae = ckpt.tensors["W_enc"].shape
     d_out = ckpt.tensors["W_dec"].shape[1]
+    if ckpt.config.get("batch_topk"):
+        raise NotImplementedError(f"{ckpt.path}: BatchTopK uses a learned threshold, which no SAELens class models.")
+    if ckpt.is_transcoder and ckpt.use_topk and d_in != d_out:
+        raise NotImplementedError(
+            f"{ckpt.path}: a top-k transcoder with d_in != d_out ({d_in} -> {d_out}) has no SAELens class."
+        )
     common: dict[str, Any] = {
         "d_in": d_in,
         "d_sae": d_sae,
@@ -204,57 +158,27 @@ def build_saelens(ckpt: Checkpoint, metadata: dict[str, Any]) -> SAE[Any]:
         "metadata": SAEMetadata(**metadata),
     }
     sae: SAE[Any]
-    if ckpt.config.get("batch_topk"):
-        raise NotImplementedError(
-            f"{ckpt.path}: BatchTopK infers with a learned threshold (act_threshold), which no SAELens class models."
-        )
-    if ckpt.is_transcoder and ckpt.use_topk and d_in != d_out:
-        raise NotImplementedError(
-            f"{ckpt.path}: a top-k transcoder with d_in != d_out ({d_in} -> {d_out}) has no SAELens class."
-        )
     if ckpt.is_transcoder and not ckpt.use_topk:
         sae = Transcoder(TranscoderConfig(**common, d_out=d_out))
     elif ckpt.use_topk:
-        # A top-k transcoder lands here too: with d_in == d_out a TopKSAE does the same encode and
-        # decode (see the module docstring).
-        # The decoder rows are unit norm (the trainer renormalizes every step), so
-        # rescaling by them would be a no-op; off keeps the top-k selection exactly the trained one.
-        sae = TopKSAE(
-            TopKSAEConfig(
-                **common,
-                k=int(ckpt.config["top_k"]),
-                rescale_acts_by_decoder_norm=False,
-            )
-        )
+        # Decoder rows are unit norm, so no rescaling; keeps the trained top-k selection.
+        sae = TopKSAE(TopKSAEConfig(**common, k=int(ckpt.config["top_k"]), rescale_acts_by_decoder_norm=False))
     else:
         sae = StandardSAE(StandardSAEConfig(**common))
     sae.load_state_dict(saelens_state(ckpt))
     return sae
 
 
-def check_conversion(
-    sae: SAE[Any], ckpt: Checkpoint, n: int = 64, seed: int = 0
-) -> dict[str, float]:
-    """Max abs difference between SAELens and xai_toolkit on inputs around the training centre."""
-    g = torch.Generator().manual_seed(seed)
-    d_in = ckpt.tensors["W_enc"].shape[0]
-    x = ckpt.tensors["b_centering"] + torch.randn(n, d_in, generator=g) * 2.0
+def check_conversion(sae: SAE[Any], ckpt: Checkpoint, n: int = 64) -> dict[str, float]:
+    """Max abs difference from the xai_toolkit forward; raises if it is not a match."""
+    x = ckpt.tensors["b_centering"] + torch.randn(n, sae.cfg.d_in, generator=torch.Generator().manual_seed(0)) * 2
     ref_acts, ref_out = reference_forward(ckpt, x)
     with torch.no_grad():
         acts = sae.encode(x)
         out = sae.decode(acts)
-    diffs = {
-        "acts": float((acts - ref_acts).abs().max()),
-        "output": float((out - ref_out).abs().max()),
-        "decoder_row_norm_dev": float(
-            (ckpt.tensors["W_dec"].norm(dim=1) - 1).abs().max()
-        ),
-    }
-    tol = 1e-3 * max(1.0, float(ref_out.abs().max()))
-    if diffs["acts"] > tol or diffs["output"] > tol:
-        raise ValueError(
-            f"{ckpt.path}: conversion does not reproduce the xai_toolkit forward: {diffs}"
-        )
+    diffs = {"acts": float((acts - ref_acts).abs().max()), "output": float((out - ref_out).abs().max())}
+    if max(diffs.values()) > 1e-3 * max(1.0, float(ref_out.abs().max())):
+        raise ValueError(f"{ckpt.path}: conversion does not reproduce the xai_toolkit forward: {diffs}")
     return diffs
 
 
@@ -268,13 +192,12 @@ def convert_layer(
     hook_name: str | None = None,
     hook_name_out: str | None = None,
 ) -> tuple[str, dict[str, float]]:
-    """Write one checkpoint as a SAELens folder; return its folder name and the check's numbers."""
+    """Write one checkpoint as a SAELens folder; return its folder name and the check's diffs."""
     cfg = ckpt.config
     layer, auto_in = neuronpedia_hook(cfg["hook_point"], "in")
-    resolved_in = hook_name.format(layer=layer) if hook_name else auto_in
     metadata: dict[str, Any] = {
         "model_name": hf_model_id,
-        "hook_name": resolved_in,
+        "hook_name": hook_name.format(layer=layer) if hook_name else auto_in,
         "hook_head_index": None,
         "prepend_bos": True,
         "context_size": int(cfg.get("context_size", 128)),
@@ -286,15 +209,10 @@ def convert_layer(
     if ckpt.is_transcoder:
         out_hook = cfg.get("out_hook_point")
         if not out_hook and not hook_name_out:
-            raise ValueError(
-                f"{ckpt.path}: transcoder config has no out_hook_point; pass --hook-name-out"
-            )
-        resolved_out = (
-            hook_name_out.format(layer=layer)
-            if hook_name_out
-            else neuronpedia_hook(out_hook, "out")[1]
+            raise ValueError(f"{ckpt.path}: transcoder config has no out_hook_point; pass --hook-name-out")
+        metadata["hook_name_out"] = (
+            hook_name_out.format(layer=layer) if hook_name_out else neuronpedia_hook(out_hook, "out")[1]
         )
-        metadata["hook_name_out"] = resolved_out
         metadata["xai_toolkit_out_hook_point"] = out_hook
     sae = build_saelens(ckpt, metadata)
     diffs = check_conversion(sae, ckpt)
@@ -315,7 +233,7 @@ def convert_run(
     hook_name: str | None = None,
     hook_name_out: str | None = None,
 ) -> None:
-    """Convert ``layers`` of a run into ``out_dir`` (replaced), checking each against xai_toolkit."""
+    """Convert ``layers`` of a run into ``out_dir`` (replaced)."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
@@ -330,36 +248,20 @@ def convert_run(
             hook_name=hook_name,
             hook_name_out=hook_name_out,
         )
-        kind = (
-            "transcoder"
-            if ckpt.is_transcoder
-            else "topk SAE"
-            if ckpt.use_topk
-            else "SAE"
-        )
+        kind = "transcoder" if ckpt.is_transcoder else "topk SAE" if ckpt.use_topk else "SAE"
         print(
             f"layer {layer:>3} -> {folder} ({kind}) max|diff| acts={diffs['acts']:.1e} out={diffs['output']:.1e}",
             flush=True,
         )
 
 
-def registry_entry(
-    repo_id: str,
-    hf_model_id: str,
-    np_model_id: str,
-    np_set_name: str,
-    layers: list[int],
-) -> dict:
-    """The ``extra_saes.yaml`` entry for an uploaded export."""
+def registry_entry(release: str, hf_model_id: str, np_model_id: str, np_set_name: str, layers: list[int]) -> dict:
+    """The ``extra_saes.yaml`` entry; ``release`` is an HF repo or a local export path."""
     return {
-        repo_id: {
+        release: {
             "model": hf_model_id,
             "saes": [
-                {
-                    "path": f"layer_{layer}",
-                    "neuronpedia": f"{np_model_id}/{layer}-{np_set_name}",
-                }
-                for layer in layers
+                {"path": f"layer_{layer}", "neuronpedia": f"{np_model_id}/{layer}-{np_set_name}"} for layer in layers
             ],
         }
     }
@@ -367,67 +269,25 @@ def registry_entry(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument(
-        "--run-dir",
-        type=Path,
-        required=True,
-        help="xai_toolkit run directory (holds layer_N/)",
-    )
-    parser.add_argument(
-        "--checkpoint-step", default="latest", help="'latest' or a step number"
-    )
-    parser.add_argument(
-        "--layers", default="all", help="'all' or comma-separated layer numbers"
-    )
-    parser.add_argument(
-        "--np-model-id", required=True, help="Neuronpedia model id, e.g. gemma-3-4b-it"
-    )
-    parser.add_argument(
-        "--hf-model-id",
-        required=True,
-        help="Hugging Face model id, e.g. google/gemma-3-4b-it",
-    )
-    parser.add_argument(
-        "--np-set-name",
-        required=True,
-        help="Neuronpedia source set name, e.g. xai-tc-200m-16x",
-    )
-    parser.add_argument(
-        "--upload-repo",
-        help="HF repo the export goes to, and the registry key. Without it the registry entry "
-        "points at the export folder itself, which inference can serve from local disk.",
-    )
-    parser.add_argument(
-        "--hook-name", help="Override the input hook, with a {layer} placeholder"
-    )
-    parser.add_argument(
-        "--hook-name-out",
-        help="Override a transcoder's output hook, with a {layer} placeholder",
-    )
-    parser.add_argument(
-        "--out-dir",
-        type=Path,
-        help="Default: exports/<upload repo name>; required without --upload-repo",
-    )
-    parser.add_argument(
-        "--upload",
-        action="store_true",
-        help="Upload the export to --upload-repo (private)",
-    )
+    parser.add_argument("--run-dir", type=Path, required=True, help="xai_toolkit run directory (holds layer_N/)")
+    parser.add_argument("--checkpoint-step", default="latest", help="'latest' or a step number")
+    parser.add_argument("--layers", default="all", help="'all' or comma-separated layer numbers")
+    parser.add_argument("--np-model-id", required=True, help="e.g. gemma-3-4b-it")
+    parser.add_argument("--hf-model-id", required=True, help="e.g. google/gemma-3-4b-it")
+    parser.add_argument("--np-set-name", required=True, help="e.g. xai-tc-topk64-16x")
+    parser.add_argument("--upload-repo", help="HF repo to upload to; without it the registry points at --out-dir")
+    parser.add_argument("--hook-name", help="override the input hook, with a {layer} placeholder")
+    parser.add_argument("--hook-name-out", help="override a transcoder's output hook, with a {layer} placeholder")
+    parser.add_argument("--out-dir", type=Path, help="default: exports/<upload repo name>")
+    parser.add_argument("--upload", action="store_true", help="upload the export to --upload-repo (private)")
     args = parser.parse_args()
     if not args.upload_repo and not args.out_dir:
         parser.error("pass --upload-repo, --out-dir, or both")
     if args.upload and not args.upload_repo:
         parser.error("--upload needs --upload-repo")
 
-    layers = (
-        available_layers(args.run_dir)
-        if args.layers == "all"
-        else [int(x) for x in args.layers.split(",")]
-    )
-    out_dir = (
-        args.out_dir or Path("exports") / args.upload_repo.split("/")[-1]
-    ).resolve()
+    layers = available_layers(args.run_dir) if args.layers == "all" else [int(x) for x in args.layers.split(",")]
+    out_dir = (args.out_dir or Path("exports") / args.upload_repo.split("/")[-1]).resolve()
     convert_run(
         args.run_dir,
         layers,
@@ -440,16 +300,12 @@ def main() -> None:
         hook_name_out=args.hook_name_out,
     )
 
-    # The release is where inference finds the folders: the HF repo, or this export on disk.
-    release = args.upload_repo or str(out_dir)
     entry = registry_entry(
-        release, args.hf_model_id, args.np_model_id, args.np_set_name, layers
+        args.upload_repo or str(out_dir), args.hf_model_id, args.np_model_id, args.np_set_name, layers
     )
     registry_path = out_dir.parent / f"{out_dir.name}.registry.yaml"
     registry_path.write_text(yaml.safe_dump(entry, sort_keys=False))
-    print(
-        f"\nRegistry entry for apps/inference/neuronpedia_inference/extra_saes.yaml: {registry_path}"
-    )
+    print(f"\nRegistry entry for extra_saes.yaml: {registry_path}")
 
     if args.upload:
         from huggingface_hub import HfApi

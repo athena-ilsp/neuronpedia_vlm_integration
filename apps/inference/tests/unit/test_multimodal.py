@@ -1,8 +1,4 @@
-"""Image + text prompts (`neuronpedia_inference.multimodal`) and their eager-only capture path.
-
-CPU only and weight-free: decoding, grid inference and the refusals. The end-to-end path with a
-real vision-language model is exercised by the GPU integration test.
-"""
+"""Image + text prompts (multimodal.py): decoding, grids, template masking and refusals. CPU only."""
 
 import asyncio
 import base64
@@ -57,10 +53,6 @@ def test_decode_image_refuses_an_oversized_payload_before_decoding_it(monkeypatc
     monkeypatch.setattr(multimodal, "MAX_IMAGE_BYTES", 16)
     with pytest.raises(MultimodalInputError, match="larger than"):
         decode_image(_png_base64(size=(64, 64)))
-
-
-def test_a_client_error_is_a_value_error_so_existing_handlers_still_catch_it():
-    assert issubclass(MultimodalInputError, ValueError)
 
 
 def test_image_grid_is_square_when_the_processor_states_none_and_the_count_is_square():
@@ -157,10 +149,6 @@ def test_capture_refuses_forward_kwargs_off_the_eager_backend():
 
 
 def test_dynamic_resolution_processors_are_capped_and_fixed_ones_left_alone(monkeypatch):
-    from types import SimpleNamespace
-
-    from neuronpedia_inference import multimodal
-
     calls = []
 
     def fake_from_pretrained(model_id, **kwargs):

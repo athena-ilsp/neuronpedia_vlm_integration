@@ -192,13 +192,7 @@ def estimate_tokens(text: str | None) -> int:
 
 
 def estimate_request_tokens(request) -> int:  # type: ignore[no-untyped-def]
-    """Upper bound on a single-prompt request's token count, image included.
-
-    An image expands into placeholder tokens whose count only the processor knows (256 on Gemma 3,
-    image-size dependent on Qwen-VL), and the prompt is checked against the activation token
-    limit after expansion. So the limit itself is the bound for an image request: never low,
-    and computable before the image is decoded.
-    """
+    """Token count bound; an image request is costed at the token limit (its token count is unknown here)."""
     if getattr(request, "image_base64", None):
         config = Config.get_instance()
         return max(1, int(getattr(config, "activation_token_limit", None) or config.token_limit))

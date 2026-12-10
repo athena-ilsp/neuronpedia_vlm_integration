@@ -28,8 +28,7 @@ dependencies = [
   # Read for each published artifact's vector.yaml manifest. Declared explicitly rather
   # than leaned on transitively (it arrives via several deps today).
   "pyyaml>=6.0",
-  # Decodes request images for vision-language models (multimodal.py). Declared explicitly
-  # rather than leaned on transitively (it arrives via torchvision/transformers today).
+  # Decodes request images (multimodal.py).
   "pillow>=11",
   "sae-lens>=6.30.0",
   "fastapi>=0.133.0,<0.137.0",
@@ -102,10 +101,7 @@ markers = [
 package = false
 
 [tool.uv.sources]
-# The athena-ilsp fork of interp-engine: release v1.14.3 plus `capture(..., forward_kwargs=...)`,
-# which image prompts on vision-language models need (pixel_values etc. reach the HF forward).
-# Pinned to a commit, not the branch, so a relock cannot pick up new code by accident; bump it
-# deliberately when the fork's branch (vlm-xai-toolkit-interp-engine) moves.
+# athena-ilsp fork: v1.14.3 + capture(forward_kwargs=...) for image prompts (branch vlm-xai-toolkit-interp-engine).
 interp-engine = { git = "https://github.com/athena-ilsp/interp-engine.git", rev = "ae5cf12f6069d5de4c9bf4d2d7ed52df25d11d01" }
 
 # --------------------------------------------------------------- lint / types --

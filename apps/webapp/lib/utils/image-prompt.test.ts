@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collapsedIndex,
   collapseImageTokens,
   IMAGE_TOKEN_LABEL,
   imageDataUrl,
@@ -30,6 +31,12 @@ describe('collapseImageTokens', () => {
     expect(out.values).toEqual([1, 2]);
     expect(out.originalIndex).toEqual([0, 1]);
     expect(out.imageIndex).toBe(-1);
+  });
+
+  it('maps an original index into the collapsed view', () => {
+    const out = collapseImageTokens(tokens, values, image);
+    expect(collapsedIndex(out, 4, image)).toBe(2); // any patch -> the image token
+    expect(collapsedIndex(out, 6, image)).toBe(3);
   });
 });
 

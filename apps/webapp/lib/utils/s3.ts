@@ -15,11 +15,7 @@ export const anonymousS3Client = new S3({
   signer: { sign: async (req) => req },
 });
 
-/**
- * The credentialed client user uploads (graphs) are written with. With `AWS_ENDPOINT_URL` set it
- * talks to that S3-compatible store instead of AWS, with path-style URLs as MinIO needs, so a
- * presigned URL and the object's public URL are both `<endpoint>/<bucket>/<key>`.
- */
+/** Client for user uploads (graphs): AWS, or the S3-compatible store at `AWS_ENDPOINT_URL` (path-style, for MinIO). */
 export function makeUploadS3Client() {
   return new S3Client({
     region: AWS_REGION,
@@ -31,11 +27,7 @@ export function makeUploadS3Client() {
 // next.config.js proxies this path to AWS_ENDPOINT_URL; keep the two in sync.
 export const GRAPH_STORAGE_PROXY_PATH = '/graph-storage';
 
-/**
- * The URL to store for an uploaded object, which browsers will fetch. An object on an
- * S3-compatible store (`AWS_ENDPOINT_URL`) is served through the webapp's own origin, so a
- * browser on another machine needs no route to the store; an AWS URL is returned as is.
- */
+/** URL browsers fetch an upload from: via the webapp's proxy for `AWS_ENDPOINT_URL`, else unchanged. */
 export function browserUrlForUpload(objectUrl: string): string {
   if (!AWS_ENDPOINT_URL || !objectUrl.startsWith(`${AWS_ENDPOINT_URL}/`)) {
     return objectUrl;

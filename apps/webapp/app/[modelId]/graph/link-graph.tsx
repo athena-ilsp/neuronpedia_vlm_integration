@@ -813,9 +813,7 @@ export default function LinkGraph() {
     const nonUndefinedNodes = nodes.filter((d) => d.ctx_idx !== undefined);
     const earliestCtxWithNodes = d3.min(nonUndefinedNodes, (d) => d.ctx_idx as number) || 0;
 
-    // An image prompt has one position per patch (256 on Gemma 3). Every position keeps its input
-    // (embedding) node, so a patch column is collapsed to zero width unless something else -- a
-    // feature or an error node -- survived pruning there.
+    // Image patches (256 on Gemma 3): collapse a patch column unless a non-embedding node survived pruning there.
     const imageInput = data.metadata.image_input;
     const imagePatchAt = new Map<number, { row: number; col: number }>(
       (imageInput?.image_positions ?? []).map((ctxIdx, k) => [ctxIdx, patchCell(k, imageInput?.grid_cols ?? 1)]),
@@ -1189,8 +1187,7 @@ export default function LinkGraph() {
       .attr('font-size', 10)
       .attr('fill', '#334155');
 
-    // An image patch's column is labelled with its grid cell (row,column, from 1); the image
-    // itself is shown once, beside the graph, where hovering a node highlights its patch.
+    // Label image patch columns with their grid cell (row,column from 1).
     xTickSel
       .filter((d) => imagePatchAt.has(d.ctx_idx))
       .append('g')

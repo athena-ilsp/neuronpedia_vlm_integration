@@ -5,7 +5,7 @@ import {
   InferenceActivationAllResult,
 } from '@/components/provider/inference-activation-all-provider';
 import { badRequest } from '@/lib/api-error';
-import { ActivationAllBatchResponse, ActivationAllResponse } from '@/lib/api/inference-types';
+import { ActivationAllBatchResponse, ActivationAllResponse, ActivationImage } from '@/lib/api/inference-types';
 import { prisma } from '@/lib/db';
 import { createInferenceActivationsAndReturn } from '@/lib/db/activation';
 import { getNeuronsForSearcher } from '@/lib/db/neuron';
@@ -164,7 +164,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
   if (image && Array.isArray(body.text)) {
     throw badRequest('An image can only be searched with a single prompt, not a batch.');
   }
-  // With an image the text is optional: the image alone is a valid prompt.
+  // With an image, text is optional.
   if (image && (body.text === undefined || body.text === null)) {
     body.text = '';
   }
@@ -234,67 +234,67 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
 
     return NextResponse.json({ results: batchResults });
   }
-  // see if we found this before. The cache key has neither the ranking method nor the image, so
-  // percentile searches and image searches skip it.
-  const savedSearch =
-    rankByPercentile || image
-      ? null
-      : await prisma.savedSearch.findUnique({
-          where: {
-            modelId_query: {
-              modelId,
-              query: body.text,
-              selectedLayers,
-              sortByIndexes: sortIndexes,
-              sourceSet: sourceSetName,
-              ignoreBos: body.ignoreBos,
-              numResults,
-              densityThreshold,
-            },
+  // see if we found this before. The cache key has no ranking method or image, so those searches skip it.
+  const skipCache = rankByPercentile || !!image;
+  const savedSearch = skipCache
+    ? null
+    : await prisma.savedSearch.findUnique({
+        where: {
+          modelId_query: {
+            modelId,
+            query: body.text,
+            selectedLayers,
+            sortByIndexes: sortIndexes,
+            sourceSet: sourceSetName,
+            ignoreBos: body.ignoreBos,
+            numResults,
+            densityThreshold,
           },
-          include: {
-            activations: {
-              orderBy: {
-                order: 'asc',
-              },
-              include: {
-                activation: {
-                  include: {
-                    neuron: {
-                      include: {
-                        activations: {
-                          orderBy: {
-                            maxValue: 'desc',
-                          },
-                          take: 1,
-                          where: {
-                            creatorId: {
-                              in: PUBLIC_ACTIVATIONS_USER_IDS,
-                            },
+        },
+        include: {
+          activations: {
+            orderBy: {
+              order: 'asc',
+            },
+            include: {
+              activation: {
+                include: {
+                  neuron: {
+                    include: {
+                      activations: {
+                        orderBy: {
+                          maxValue: 'desc',
+                        },
+                        take: 1,
+                        where: {
+                          creatorId: {
+                            in: PUBLIC_ACTIVATIONS_USER_IDS,
                           },
                         },
-                        explanations: {
-                          // include: {
-                          //   author: {
-                          //     select: {
-                          //       name: true,
-                          //     },
-                          //   },
-                          //   votes: true,
-                          // },
-                          orderBy: [{ scoreV2: 'desc' }, { scoreV1: 'desc' }],
-                        },
-                        model: true,
                       },
+                      explanations: {
+                        // include: {
+                        //   author: {
+                        //     select: {
+                        //       name: true,
+                        //     },
+                        //   },
+                        //   votes: true,
+                        // },
+                        orderBy: [{ scoreV2: 'desc' }, { scoreV1: 'desc' }],
+                      },
+                      model: true,
                     },
                   },
                 },
               },
             },
           },
-        });
+        },
+      });
 
   let hasMissingNeuron = false;
+  let imageInfo: ActivationImage | undefined;
 
   if (savedSearch) {
     console.log('found saved search');
@@ -331,8 +331,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       rankByPercentile,
       image,
     )) as ActivationAllResponse;
-    // eslint-disable-next-line
-    var imageInfo = result.image ?? undefined;
+    imageInfo = result.image ?? undefined;
 
     console.log('got activations: ', result.activations.length);
     console.log('got tokens: ', result.tokens.length);
@@ -404,12 +403,11 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
 
     result: searchResults,
     sortIndexes,
-    ...(image ? { image: imageInfo } : {}),
+    ...(imageInfo ? { image: imageInfo } : {}),
   };
 
-  // if not a cached retrieval, make savedsearch. An image search is not saved: its tokens are
-  // placeholder tokens that mean nothing without the image, which is not stored.
-  if (!savedSearch && !hasMissingNeuron && !rankByPercentile && !image) {
+  // if not a cached retrieval, make savedsearch (not for image searches: the image is not stored)
+  if (!savedSearch && !hasMissingNeuron && !skipCache) {
     // look up the userid to use for creating search
     if (request.user) {
       // eslint-disable-next-line

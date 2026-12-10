@@ -100,8 +100,7 @@ async def activation_all(
     if len(request.selected_sources) == 0:
         request.selected_sources = sae_manager.sae_set_to_saes[request.source_set]
 
-    # if the request doesn't start with the bos, prepend it. An image prompt is chat-formatted by
-    # the processor, whose template carries the BOS itself.
+    # if the request doesn't start with the bos, prepend it (an image prompt's template has its own)
     bos_token = Model.get_instance().tokenizer.bos_token
     if request.image_base64 is None and bos_token and not request.prompt.startswith(bos_token):
         request.prompt = bos_token + request.prompt
@@ -150,10 +149,8 @@ class ActivationProcessor:
     def __init__(self) -> None:
         # Per-request memo of engine value+attn_probs caches, keyed by layer (DFA reuse).
         self._dfa_cache: dict[int, DfaInputs] = {}
-        # Set when the request carries an image; DFA has no image path yet and refuses it.
         self._image_prompt: ImagePrompt | None = None
-        # Token positions zeroed in every source before ranking (ignore_chat_template_tokens).
-        self._masked_positions: list[int] = []
+        self._masked_positions: list[int] = []  # zeroed before ranking (ignore_chat_template_tokens)
 
     async def process_activations(self, request: ActivationAllRequest) -> ActivationAllResponse:
         model = Model.get_instance()
@@ -207,7 +204,6 @@ class ActivationProcessor:
             self._masked_positions = prompt.image.template_positions()
         if len(tokens) > config.activation_token_limit:
             if prompt.image is not None:
-                # A 400 the user can act on, rather than the 500 a plain ValueError becomes.
                 raise MultimodalInputError(
                     f"The image and text come to {len(tokens)} tokens; the limit is "
                     f"{config.activation_token_limit}. Use a shorter text or a smaller image."

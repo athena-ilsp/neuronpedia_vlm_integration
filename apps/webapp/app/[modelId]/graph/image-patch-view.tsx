@@ -5,18 +5,13 @@ import { useGraphStateContext } from '@/components/provider/graph-state-provider
 import { imageDataUrl, patchCell } from '@/lib/utils/image-prompt';
 import { useEffect, useState } from 'react';
 
-/**
- * For a graph generated from an image prompt: the prompt's image, beside the graph. Hovering or
- * clicking a node at an image position highlights that node's patch, so which part of the image a
- * feature sits on can be read off directly. Renders nothing for a text-only graph.
- */
+/** The prompt's image beside the graph; hovering or clicking a node highlights its patch. Nothing for text graphs. */
 export default function ImagePatchView() {
   const { selectedGraph } = useGraphContext();
   const { hoveredCtxIdxRef, clickedCtxIdxRef, registerHoverCallback, registerClickedCallback } = useGraphStateContext();
   const [focusedCtxIdx, setFocusedCtxIdx] = useState<number | null>(null);
 
-  // The graph's hover and click state live in refs; follow them through its callbacks. A hovered
-  // node wins, and the clicked one shows once the pointer leaves.
+  // Follow the graph's hover/click state (refs) through its callbacks; hover wins over click.
   useEffect(() => {
     const follow = () => setFocusedCtxIdx(hoveredCtxIdxRef.current ?? clickedCtxIdxRef.current);
     const unregisterHover = registerHoverCallback(follow);

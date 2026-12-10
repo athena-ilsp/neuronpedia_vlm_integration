@@ -43,9 +43,7 @@ def build_circuit_tracer_graph(
 
     ``prompt`` is what circuit-tracer tokenizes, BOS included where the model needs one. The graph
     is pruned on ``device`` and moved to the CPU before the node and edge files are built from it.
-
-    ``forward_kwargs`` carries an image prompt's non-token inputs (see ``image_prompt``); ``prompt``
-    is then the processor's token ids, image placeholders included.
+    ``forward_kwargs``: an image prompt's non-token inputs; ``prompt`` is then token ids.
     """
     started = time.time()
     inputs = model.multimodal_inputs(forward_kwargs) if forward_kwargs is not None else nullcontext()

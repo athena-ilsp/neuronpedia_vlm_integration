@@ -110,8 +110,7 @@ async def capabilities():
         "frozen_points": [str(a) for a in described.static_points],
         "writes_available": [str(a) for a in described.static_writes],
         "generation_only": config.generation_only,
-        # Image + text prompts (`imageBase64` on /activation/all and /activation/single): the eager
-        # backend on a checkpoint with a vision tower. The webapp shows its image controls on this.
+        # Image prompts on /activation/all and /activation/single; the webapp shows its image controls on this.
         "image_input": can_capture and image_input_available(model),
         # Layers /activation/raw will return when the request does not name any.
         "num_layers": config.num_layers,

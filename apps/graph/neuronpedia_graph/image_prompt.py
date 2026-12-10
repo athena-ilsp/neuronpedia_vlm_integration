@@ -1,17 +1,8 @@
 """Image + text prompts for attribution graphs.
 
-The webapp sends the prompt as text, rendered through the chat template like any other graph
-prompt, plus the image as base64. This module puts the image into that prompt the way the model's
-own chat template would, runs the model's processor, and returns what circuit-tracer needs: the
-token ids (image placeholders included) and the non-token forward inputs, which
-``ReplacementModel.multimodal_inputs`` merges in. It also describes where the image sits in the
-prompt, for the graph metadata the UI draws the patch grid from.
-
-Where the image goes is read off the chat template rather than hardcoded per family: the template
-is rendered with and without an image ahead of the same text, and the difference is the
-placeholder (``<start_of_image>`` on Gemma 3) and the point it goes in at (right after the user
-turn's opening). A prompt that does not open that way, such as a raw completion prompt, gets the
-image at the very start, after the BOS.
+Puts the image into the (already chat-templated) prompt where the model's own template would, runs
+the processor, and returns the token ids plus the non-token inputs that circuit-tracer's
+``multimodal_inputs`` takes. The placement is read off the chat template, not hardcoded per model.
 """
 
 from __future__ import annotations
@@ -29,14 +20,11 @@ import torch
 from PIL import Image, UnidentifiedImageError
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-# Attribution over an image prompt holds every active feature at every image position (256 on
-# Gemma 3, ~570k features with top-64 transcoders), so a batch that is fine for text runs out of
-# GPU memory; requests are capped at this.
+# Image graphs hold every active feature at every patch, so they are capped to fit memory and time:
+# ~4-5 min for gemma-3-4b-it on a 24 GB GPU, inside the webapp's 5-minute window.
 IMAGE_MAX_BATCH_SIZE = int(os.getenv("IMAGE_MAX_BATCH_SIZE", "2"))
-# Attribution time grows with the feature nodes it traces back from; at 500 an image graph on
-# gemma-3-4b-it takes about 3.5 minutes on one 24 GB GPU, inside the webapp's 5-minute request window.
 IMAGE_MAX_FEATURE_NODES = int(os.getenv("IMAGE_MAX_FEATURE_NODES", "500"))
-# Pixel cap for processors that size the image token count to the image (see `load_processor`).
+# Caps dynamic-resolution processors (Qwen-VL); 448x448 is 256 tokens, like Gemma 3.
 IMAGE_MAX_PIXELS = int(os.getenv("IMAGE_MAX_PIXELS", str(448 * 448)))
 
 _PROBE_TEXT = "\x00probe\x00"
@@ -48,8 +36,6 @@ class ImageInputError(ValueError):
 
 @dataclass(frozen=True)
 class ImagePrompt:
-    """An image + text prompt, ready for circuit-tracer."""
-
     input_ids: torch.Tensor  # 1-D, image placeholders included
     forward_kwargs: dict[str, torch.Tensor]  # pixel_values and the family's companions
     image_token_id: int
@@ -62,7 +48,7 @@ class ImagePrompt:
         return int(self.input_ids.shape[0]) - len(self.image_positions)
 
     def metadata(self, image_base64: str) -> dict[str, Any]:
-        """``metadata.image_input`` of the graph JSON; the webapp draws the patch grid from it."""
+        """``metadata.image_input`` of the graph JSON, read by the webapp."""
         return {
             "image_base64": image_base64,
             "image_token_id": self.image_token_id,
@@ -89,12 +75,7 @@ def decode_image(image_base64: str) -> Image.Image:
 
 @lru_cache(maxsize=2)
 def load_processor(model_id: str) -> Any:
-    """The model's processor.
-
-    Dynamic-resolution processors (Qwen-VL: one token per 28x28 block after its 2x2 merge) are
-    capped at ``IMAGE_MAX_PIXELS``; uncapped, a photo becomes over a thousand tokens and runs past
-    the token limit. The default, 448x448, is 256 tokens: the same as Gemma 3's fixed count.
-    """
+    """The model's processor, loaded once; dynamic-resolution ones are capped at IMAGE_MAX_PIXELS."""
     from transformers import AutoProcessor
 
     processor = AutoProcessor.from_pretrained(model_id)
@@ -135,12 +116,7 @@ def insert_image(prompt: str, prefix: str, placeholder: str, bos: str | None) ->
 
 
 def _grid(n_positions: int, grid_thw: torch.Tensor | None = None, merge_size: int = 1) -> tuple[int, int]:
-    """Rows and columns of the patch grid the image tokens tile.
-
-    Qwen-VL states it (``image_grid_thw``, before its ``merge_size`` spatial merge), and the grid
-    can be any aspect ratio. Without it, the tokens are taken as a square (Gemma 3's 16x16), and a
-    count that is not one is laid out as a single row.
-    """
+    """Patch grid rows/cols: from ``image_grid_thw`` (Qwen-VL), else square (Gemma 3), else one row."""
     if grid_thw is not None:
         _, h, w = (int(v) for v in grid_thw[0])
         rows, cols = h // merge_size, w // merge_size

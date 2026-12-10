@@ -479,14 +479,11 @@ export const getActivationForFeature = async (
   // When true, strip the leading BOS token from the result (see
   // `dropBosFromActivation`). Used by the Gemma Scope demo surfaces.
   ignoreBos = false,
-  // An image for a vision-language model. Single prompts and SAE features/neurons only.
+  // An image for a vision-language model (single prompts only).
   image: InferenceImageInput | undefined = undefined,
 ) => {
   if (!feature.modelId || !feature.layer || !feature.index) {
     throw new Error('Invalid feature');
-  }
-  if (image && Array.isArray(defaultTestText)) {
-    throw new InferenceServerError(400, 'An image can only be tested with a single prompt, not a batch.');
   }
 
   // Inference failures here name a model internal and nothing else — "hook
@@ -599,8 +596,7 @@ export const getActivationForFeature = async (
         dfaMaxValue: result.activation.dfaMaxValue ?? undefined,
       };
       if (result.image) {
-        // The server already dropped the BOS and indexed `image` against the tokens it returned,
-        // so trimming here would shift every image position by one.
+        // The server already dropped the BOS for image results; trimming again would shift the positions.
         return { ...activation, image: result.image };
       }
       return ignoreBos ? dropBosFromActivation(activation, result.tokensIsSpecial) : activation;
@@ -630,22 +626,13 @@ export const runInferenceActivationSource = async (
   });
 };
 
-/**
- * An image for a vision-language model, sent with a prompt to the activation endpoints.
- *
- * With an image the inference server chat-formats the prompt itself (image first, then the text),
- * so `ignoreChatTemplateTokens` can rank features on the user's image and text alone.
- */
+/** An image sent with a prompt to the activation endpoints (vision-language models). */
 export type InferenceImageInput = {
   imageBase64: string;
   ignoreChatTemplateTokens?: boolean;
 };
 
-/**
- * Whether the inference host serving `modelId` takes image prompts, as its `/capabilities` reports
- * (the eager backend on a checkpoint with a vision tower). False when no host is registered or it
- * cannot be reached, so callers can use it directly to show or hide image controls.
- */
+/** Whether the inference host for `modelId` takes image prompts (its /capabilities); false if unreachable. */
 export const getInferenceImageInputSupported = async (
   modelId: string,
   user: AuthenticatedUser | null,
@@ -681,9 +668,6 @@ export const runInferenceActivationAll = async (
   const transformerLensModelId = await getTransformerLensModelIdIfExists(modelId);
 
   if (Array.isArray(text)) {
-    if (image) {
-      throw new InferenceServerError(400, 'An image can only be searched with a single prompt, not a batch.');
-    }
     return unwrapInferenceResponse(
       makeInferenceServerApiWithServerHost(serverHost).POST('/v1/activation/all-batch', {
         body: {

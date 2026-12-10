@@ -340,8 +340,7 @@ class Config:
 
 
 EXTRA_SAES_PATH = Path(__file__).resolve().parent / "extra_saes.yaml"
-# Gitignored, per machine: the same format, but a release may also be an absolute path to a local
-# directory of SAELens folders (e.g. converted with utils/.../xai_toolkit before any upload).
+# Gitignored, per machine; here a release may also be a local directory of SAELens folders.
 EXTRA_SAES_LOCAL_PATH = Path(__file__).resolve().parent / "extra_saes.local.yaml"
 
 
@@ -358,7 +357,7 @@ def _read_extra_saes(path: Path) -> dict[str, Any]:
 
 
 def is_local_release(release: str) -> bool:
-    """True for a release that names a local directory (allowed only in extra_saes.local.yaml)."""
+    """A release that names a local directory (allowed only in extra_saes.local.yaml)."""
     return Path(release).is_absolute()
 
 
@@ -373,9 +372,7 @@ def extra_saes_directory_rows(
     loads directly when the release is unknown to SAELens. `model` is the HF model id. A
     row takes the SAELens model key that a pod configured with that id resolves to, so
     adding a row never changes which existing SAEs a pod can see.
-
-    `local_path` (gitignored) adds rows the same way, and there a release may also be an absolute
-    path to a local directory, which the SAE loader reads from disk instead of the Hub.
+    `local_path` adds rows the same way, and may also name local directories.
     """
     rows = _registry_rows(saelens_df, path, allow_local=False)
     if local_path is not None:

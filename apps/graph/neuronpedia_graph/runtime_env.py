@@ -48,11 +48,7 @@ def get_model_engine() -> Literal["nnsight", "transformerlens", "interp_engine"]
 
 
 def get_offload() -> Literal["cpu", "disk"] | None:
-    """Resolve OFFLOAD: where attribution parks model and transcoder weights it is done with.
-
-    Unset keeps them on the GPU. A 4B model with a full set of 16x transcoders needs "cpu" to
-    attribute an image prompt on a 24 GB card.
-    """
+    """Resolve OFFLOAD: where attribution parks weights it is done with (unset: stay on the GPU)."""
     offload = os.getenv("OFFLOAD") or None
     if offload is None:
         return None

@@ -52,8 +52,7 @@ const nextConfig = {
         source: '/assistant-axis',
         destination: '/llama3.3-70b-it/assistant-axis',
       },
-      // Graphs written to an S3-compatible store (AWS_ENDPOINT_URL, e.g. a local MinIO) are read
-      // through this origin, so a browser needs to reach only the webapp, not the store.
+      // Graphs on an S3-compatible store (AWS_ENDPOINT_URL) are read through the webapp's origin.
       ...(process.env.AWS_ENDPOINT_URL
         ? [{ source: `${GRAPH_STORAGE_PROXY_PATH}/:path*`, destination: `${process.env.AWS_ENDPOINT_URL}/:path*` }]
         : []),

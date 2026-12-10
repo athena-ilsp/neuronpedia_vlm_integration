@@ -1,21 +1,10 @@
 """Image + text prompts for vision-language models.
 
-The single place that turns ``(prompt text, image)`` into what a forward pass and the response
-need: the token ids, their display strings, the extra forward inputs (``pixel_values`` and, per
-architecture, ``token_type_ids`` / ``image_grid_thw``) and where the image's placeholder tokens
-landed. Endpoints call :func:`build_image_prompt` and hand ``forward_kwargs`` to the capture in
-``engine_adapter``; nothing else in the server knows about images.
-
-**The prompt is chat-formatted when an image is present.** The image goes into one user turn
-ahead of the text, rendered by the model's own processor chat template. That is the only
-model-agnostic way to get the image placeholder right (Gemma 3 writes ``<start_of_image>``,
-Qwen-VL ``<|vision_start|><|image_pad|><|vision_end|>``), and it is the format VLM-trained
-SAEs/transcoders see. Text-only requests are untouched: they keep the raw-prompt convention the
-rest of the server uses.
-
-**Eager backend only.** The image enters through the HF forward's keyword inputs, which only the
-in-process engine passes; on any other backend this refuses with :class:`BackendUnsupported`
-before any work is done.
+Turns ``(text, image)`` into token ids, display tokens and the extra forward inputs
+(``pixel_values`` etc.) that ``capture_cache_async`` passes to the HF forward. With an image the
+prompt becomes one chat user turn, image first, rendered by the model's own processor, so the
+image placeholder is right for any model family. Text-only prompts are unchanged.
+Eager backend only.
 """
 
 from __future__ import annotations
@@ -40,74 +29,56 @@ from neuronpedia_inference.schemas import ActivationImage
 
 logger = logging.getLogger(__name__)
 
-#: Ceiling on the decoded image, in bytes. Requests arrive as base64 JSON from the webapp; this
-#: keeps one request from holding hundreds of MB of host memory before the processor resizes it.
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-# Pixel cap for processors that size the image token count to the image (see `_processor`).
+# Caps dynamic-resolution processors (Qwen-VL); 448x448 is 256 tokens, like Gemma 3.
 IMAGE_MAX_PIXELS = int(os.getenv("IMAGE_MAX_PIXELS", str(448 * 448)))
-
-#: Processor outputs that are not forward kwargs: the ids are passed as tokens, and capture takes
-#: the mask through its own argument (a single unpadded prompt needs none).
-_NOT_FORWARD_KWARGS = frozenset({"input_ids", "attention_mask"})
 
 
 class MultimodalInputError(ValueError):
-    """A request's image cannot be used: bad encoding, too large, or a model that takes no images.
-
-    Endpoints return it as a 400 -- it is always the caller's input, never a server fault.
-    """
+    """The request's image cannot be used. Endpoints return it as a 400."""
 
 
 @dataclass(frozen=True)
 class ImagePrompt:
-    """Everything an endpoint needs from one image + text prompt."""
-
-    #: ``[seq]`` token ids, image placeholder tokens expanded.
-    tokens: torch.Tensor
-    #: One display string per token in ``tokens``.
+    tokens: torch.Tensor  # [seq], image placeholders expanded
     str_tokens: list[str]
-    #: Extra keyword inputs for the HF forward, already on the model's device and dtype.
     forward_kwargs: dict[str, torch.Tensor]
-    #: The placeholder token every image position carries (e.g. ``<image_soft_token>``).
     image_token: str
-    #: Indices into ``tokens`` of the image positions, in order.
     image_token_positions: list[int]
-    #: Patch grid the image positions tile, row-major, when the processor states or implies one.
     grid_rows: int | None
     grid_cols: int | None
-    #: Indices into ``tokens`` of the user's text, in order. Empty with no text, and also when the
-    #: text did not tokenize to the same ids inside the template (see :func:`_locate_text`).
     text_token_positions: list[int]
-    #: True when there was text but :func:`_locate_text` could not find its ids in the prompt.
     has_unlocated_text: bool = False
 
     def template_positions(self) -> list[int]:
-        """Positions the chat template added: BOS, turn markers, role names, image delimiters.
-
-        Everything that is neither an image placeholder nor the user's text. Empty when the text
-        could not be located, so a caller masking these never masks the user's own tokens.
-        """
+        """Positions added by the chat template (neither image nor user text); empty if the text was not found."""
         if self.has_unlocated_text:
             return []
         content = set(self.image_token_positions) | set(self.text_token_positions)
         return [i for i in range(len(self.str_tokens)) if i not in content]
 
 
-def image_input_available(model: InterpModel) -> bool:
-    """Whether this instance can take image prompts: the eager backend on a checkpoint with a vision tower.
+@dataclass(frozen=True)
+class PreparedPrompt:
+    """A tokenized prompt, text-only or with an image."""
 
-    Read off the model config (``vision_config``), so it is cheap and loads no processor. Reported
-    by ``/capabilities`` for the webapp to show its image controls.
-    """
-    if not isinstance(model, EagerModel):
-        return False
-    return getattr(model.hf_model.config, "vision_config", None) is not None
+    tokens: torch.Tensor
+    str_tokens: list[str]
+    image: ImagePrompt | None = None
+
+    @property
+    def forward_kwargs(self) -> dict[str, torch.Tensor] | None:
+        return None if self.image is None else self.image.forward_kwargs
+
+
+def image_input_available(model: InterpModel) -> bool:
+    """Eager backend on a checkpoint with a vision tower (reported by /capabilities)."""
+    return isinstance(model, EagerModel) and getattr(model.hf_model.config, "vision_config", None) is not None
 
 
 def decode_image(image_base64: str) -> Image.Image:
-    """Decode a base64 image (a bare string or a ``data:image/...;base64,`` URL) to RGB."""
+    """Decode a base64 image (bare or a ``data:`` URL) to RGB."""
     payload = image_base64.split(",", 1)[1] if image_base64.startswith("data:") else image_base64
-    # 4 base64 chars carry 3 bytes, so this bounds the decoded size before allocating it.
     if len(payload) * 3 // 4 > MAX_IMAGE_BYTES:
         raise MultimodalInputError(f"Image is larger than {MAX_IMAGE_BYTES // (1024 * 1024)} MiB.")
     try:
@@ -122,31 +93,17 @@ def decode_image(image_base64: str) -> Image.Image:
 
 
 def _locate_text(token_ids: list[int], text_ids: list[int], start: int) -> list[int]:
-    """Positions of ``text_ids`` as one contiguous run in ``token_ids`` at or after ``start``.
-
-    The last match wins, since the user's text follows the image and any system preamble. Empty
-    when there is no exact match -- a template can merge the text's first token with the
-    whitespace before it -- in which case the caller reports the text as unlocated rather than
-    guessing at its span.
-    """
+    """Positions of the last exact run of ``text_ids`` at or after ``start``; empty if none."""
     n = len(text_ids)
-    if n == 0:
-        return []
     for begin in range(len(token_ids) - n, start - 1, -1):
-        if token_ids[begin : begin + n] == text_ids:
+        if n and token_ids[begin : begin + n] == text_ids:
             return list(range(begin, begin + n))
     return []
 
 
 @lru_cache(maxsize=2)
 def _processor(hf_model_id: str) -> Any:
-    """The model's processor, loaded once per process on the first image request.
-
-    Dynamic-resolution processors (Qwen-VL: one token per 28x28 block after its 2x2 merge) are
-    capped at ``IMAGE_MAX_PIXELS``; uncapped, a photo becomes over a thousand tokens and runs past
-    the token limit. The default, 448x448, is 256 tokens: the same as Gemma 3's fixed count.
-    """
-    logger.info("Loading processor for %s (first image request)", hf_model_id)
+    """The model's processor, loaded once; dynamic-resolution ones are capped at IMAGE_MAX_PIXELS."""
     processor = AutoProcessor.from_pretrained(hf_model_id)
     if getattr(getattr(processor, "image_processor", None), "merge_size", None):
         processor = AutoProcessor.from_pretrained(hf_model_id, max_pixels=IMAGE_MAX_PIXELS)
@@ -154,11 +111,7 @@ def _processor(hf_model_id: str) -> Any:
 
 
 def _image_grid(processor: Any, batch: dict[str, Any], n_image_tokens: int) -> tuple[int | None, int | None]:
-    """Rows and columns of the patch grid the image tokens tile.
-
-    Qwen-VL states it (``image_grid_thw``, before the spatial merge). Gemma 3 states nothing but
-    always emits a square ``image_seq_length``. Anything else gets ``None`` rather than a guess.
-    """
+    """Patch grid rows/cols: from ``image_grid_thw`` (Qwen-VL), else square if the count is (Gemma 3)."""
     grid_thw = batch.get("image_grid_thw")
     if grid_thw is not None:
         t, h, w = (int(v) for v in grid_thw[0])
@@ -167,51 +120,39 @@ def _image_grid(processor: Any, batch: dict[str, Any], n_image_tokens: int) -> t
             return h // merge, w // merge
         return None, None
     side = math.isqrt(n_image_tokens)
-    if side > 0 and side * side == n_image_tokens:
-        return side, side
-    return None, None
+    return (side, side) if side > 0 and side * side == n_image_tokens else (None, None)
 
 
 def build_image_prompt(model: InterpModel, text: str, image_base64: str) -> ImagePrompt:
-    """Tokenize ``text`` with one image for ``model``: one chat user turn, image first.
-
-    Raises :class:`BackendUnsupported` off the eager backend and :class:`MultimodalInputError`
-    for an unusable image or a model whose processor takes no images.
-    """
+    """Tokenize ``text`` with one image as a chat user turn, image first."""
     if not isinstance(model, EagerModel):
         raise BackendUnsupported(f"Image input needs the eager backend, and this instance runs {backend_name(model)}.")
     image = decode_image(image_base64)
     processor = _processor(model.hf_model_id)
-    if getattr(processor, "image_processor", None) is None:
-        raise MultimodalInputError(f"{model.hf_model_id} does not take image input.")
     image_token_id = getattr(processor, "image_token_id", None)
-    if image_token_id is None:
-        raise MultimodalInputError(f"{model.hf_model_id}'s processor names no image token.")
+    if getattr(processor, "image_processor", None) is None or image_token_id is None:
+        raise MultimodalInputError(f"{model.hf_model_id} does not take image input.")
 
     content: list[dict[str, str]] = [{"type": "image"}]
     if text:
         content.append({"type": "text", "text": text})
     try:
-        chat = processor.apply_chat_template(
-            [{"role": "user", "content": content}], add_generation_prompt=False, tokenize=False
-        )
-    except ValueError as e:  # transformers raises ValueError when there is no chat template
+        chat = processor.apply_chat_template([{"role": "user", "content": content}], tokenize=False)
+    except ValueError as e:
         raise MultimodalInputError(f"{model.hf_model_id} has no chat template to place an image in.") from e
 
-    # The template already carries the BOS, so the tokenizer must not add another.
+    # The template already has the BOS.
     batch = dict(processor(text=[chat], images=[image], add_special_tokens=False, return_tensors="pt"))
     tokens = batch["input_ids"][0]
     forward_kwargs = {
-        key: (value.to(model.device, model.dtype) if value.is_floating_point() else value.to(model.device))
-        for key, value in batch.items()
-        if key not in _NOT_FORWARD_KWARGS and isinstance(value, torch.Tensor)
+        k: v.to(model.device, model.dtype) if v.is_floating_point() else v.to(model.device)
+        for k, v in batch.items()
+        if k not in ("input_ids", "attention_mask") and isinstance(v, torch.Tensor)
     }
     positions = (tokens == image_token_id).nonzero().flatten().tolist()
     rows, cols = _image_grid(processor, batch, len(positions))
     text_ids = processor.tokenizer(text, add_special_tokens=False)["input_ids"] if text else []
     text_positions = _locate_text(tokens.tolist(), text_ids, start=positions[-1] + 1 if positions else 0)
-    if text_ids and not text_positions:
-        logger.warning("Could not locate the prompt text inside the chat template; template masking is off")
     return ImagePrompt(
         tokens=tokens.to(model.device),
         str_tokens=model.to_str_tokens(tokens),
@@ -225,27 +166,8 @@ def build_image_prompt(model: InterpModel, text: str, image_base64: str) -> Imag
     )
 
 
-@dataclass(frozen=True)
-class PreparedPrompt:
-    """A tokenized prompt, text-only or with an image, in the shape every activation endpoint uses."""
-
-    tokens: torch.Tensor
-    str_tokens: list[str]
-    #: Set when the prompt carries an image.
-    image: ImagePrompt | None = None
-
-    @property
-    def forward_kwargs(self) -> dict[str, torch.Tensor] | None:
-        """The image's extra forward inputs for ``capture_cache_async``; None for text."""
-        return None if self.image is None else self.image.forward_kwargs
-
-
 def prepare_prompt(model: InterpModel, text: str, image_base64: str | None, *, prepend_bos: bool) -> PreparedPrompt:
-    """Tokenize ``text`` the way the endpoints always have, or with ``image_base64`` via the processor.
-
-    Text-only keeps each endpoint's own BOS convention (``prepend_bos``, and any BOS the caller
-    already put in ``text``); an image prompt is chat-formatted, which carries its own BOS.
-    """
+    """Tokenize as the endpoints always have, or with the image via the processor."""
     if image_base64 is not None:
         image = build_image_prompt(model, text, image_base64)
         return PreparedPrompt(tokens=image.tokens, str_tokens=image.str_tokens, image=image)
@@ -254,11 +176,7 @@ def prepare_prompt(model: InterpModel, text: str, image_base64: str | None, *, p
 
 
 def activation_image(image: ImagePrompt, dropped_leading: int = 0) -> ActivationImage:
-    """The response's ``image`` block, positions re-indexed for a response that dropped leading tokens.
-
-    Endpoints that strip the BOS from ``tokens`` (``/activation/single``) pass ``dropped_leading=1``
-    so every position still indexes the ``tokens`` they return.
-    """
+    """The response's ``image`` block; positions shifted when the response dropped leading tokens (BOS)."""
 
     def shift(positions: list[int]) -> list[int]:
         return [p - dropped_leading for p in positions if p >= dropped_leading]

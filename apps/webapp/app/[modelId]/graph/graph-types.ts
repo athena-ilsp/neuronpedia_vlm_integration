@@ -49,8 +49,7 @@ export type CltVisState = {
   // only for neuronpedia dashboards
   densityThreshold?: number;
 };
-// Set by the graph server when the prompt included an image (vision-language models): the image
-// itself and which prompt positions are its patches, laid out row-major on the patch grid.
+// Set by the graph server for an image prompt: the image and which positions are its patches (row-major).
 export type CLTGraphImageInput = {
   image_base64: string;
   image_token_id: number;

@@ -188,8 +188,7 @@ export default async function Page(props: {
   // always get the user's graphMetadatas from our database
   const graphMetadatas =
     session && session.user && session.user.id ? await getGraphMetadataWithUser({ userId: session.user.id }) : [];
-  // A local instance usually generates graphs signed out, which stores them with no user; list them
-  // too, or they are only reachable by their link.
+  // Locally, also list graphs generated signed out (stored with no user).
   if (IS_LOCALHOST) {
     graphMetadatas.push(...(await getGraphMetadataWithUser({ userId: null })));
   }

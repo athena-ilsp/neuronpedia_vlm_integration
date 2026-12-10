@@ -5,7 +5,7 @@ import ImageInput, { useImageInputSupported } from '@/components/inference-searc
 import ImagePatchGrid from '@/components/inference-searcher/image-patch-grid';
 import { useGlobalContext } from '@/components/provider/global-provider';
 import type { ActivationImage } from '@/lib/api/inference-types';
-import { collapseImageTokens, patchLabel } from '@/lib/utils/image-prompt';
+import { collapsedIndex, collapseImageTokens, patchLabel } from '@/lib/utils/image-prompt';
 import { getSourceSetNameFromSource, isNeuronLayerSource } from '@/lib/utils/source';
 import { Activation } from '@prisma/client';
 import { MagnifyingGlassIcon } from '@radix-ui/react-icons';
@@ -34,7 +34,6 @@ function formatPeakValue(value: number) {
   }
   return value.toFixed(2);
 }
-// A custom test result, with the image block when the prompt carried an image.
 type TestResult = Activation & { image?: ActivationImage };
 
 const HIDE_STEER_MODELS: string[] = []; // 'gpt-oss-20b'
@@ -76,8 +75,7 @@ export default function ActivationSingleForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [customText, setCustomText] = useState('');
   const [activationResult, setActivationResult] = useState<TestResult | undefined>();
-  // Image prompts, when the model's inference host takes them; `resultImage` is the image the
-  // shown result ran with.
+  // `resultImage` is the image the shown result ran with.
   const imageInputSupported = useImageInputSupported(neuron.modelId);
   const [image, setImage] = useState<string | undefined>(undefined);
   const [resultImage, setResultImage] = useState<string | undefined>(undefined);
@@ -128,7 +126,7 @@ export default function ActivationSingleForm({
           const actToSet = newActivation;
           setActivationResult(actToSet);
           setResultImage(imageSent);
-          // An image cannot travel in a URL, so only a text-only result is shareable this way.
+          // An image does not fit in a URL.
           if (!imageSent) {
             const currentUrl = new URL(window.location.href);
             currentUrl.searchParams.set('defaulttesttext', actToSet.tokens.join(''));
@@ -167,7 +165,7 @@ export default function ActivationSingleForm({
   }
 
   const resultPeak = activationResult ? peakOfResult(activationResult) : undefined;
-  // With an image, its patch tokens collapse into one token in the text view and get a heatmap.
+  // With an image, its patches collapse into one token in the text view.
   const resultImageInfo = resultImage ? activationResult?.image : undefined;
   const imagePositions = resultImageInfo?.tokenPositions ?? [];
   const textView =
@@ -180,12 +178,7 @@ export default function ActivationSingleForm({
           ...activationResult,
           tokens: textView.tokens,
           values: textView.values,
-          maxValueTokenIndex: Math.max(
-            0,
-            imagePositions.includes(activationResult.maxValueTokenIndex)
-              ? textView.imageIndex
-              : textView.originalIndex.indexOf(activationResult.maxValueTokenIndex),
-          ),
+          maxValueTokenIndex: collapsedIndex(textView, activationResult.maxValueTokenIndex, imagePositions),
         }
       : activationResult;
   const peakLabel =
@@ -352,8 +345,7 @@ export default function ActivationSingleForm({
                   >
                     <XIcon className="h-3 w-3" /> Reset
                   </button>
-                  {/* TopK search ranks SAE latents; MLP neuron layers have none. Neither it nor Share
-                      can carry an image, which does not fit in a URL. */}
+                  {/* TopK search ranks SAE latents; MLP neuron layers have none. TopK and Share can't carry an image. */}
                   {!isNeuronLayerSource(neuron.layer) && !resultImage && (
                     <button
                       type="button"
@@ -370,41 +362,39 @@ export default function ActivationSingleForm({
                       <MagnifyingGlassIcon className="h-3 w-3" /> TopK
                     </button>
                   )}
-                  {!resultImage && (
-                    <button
-                      type="button"
-                      className="flex w-[62px] cursor-pointer flex-row items-center justify-center gap-x-0.5 whitespace-pre rounded bg-slate-200 px-1.5 py-1.5 text-[9px] font-medium text-slate-600 hover:bg-slate-300 sm:px-2 sm:py-1.5 sm:text-[10.5px]"
-                      title="Share Custom Activation Test Result"
-                      onClick={() => {
-                        const url = `${window.location.origin}/${neuron.modelId}/${neuron.layer}/${
-                          neuron.index
-                        }?defaulttesttext=${encodeURIComponent(activationResult.tokens.join(''))}`;
-                        copy(url);
-                        setCopyClicked(true);
-                        showToastMessage(
-                          <div className="flex flex-col items-center justify-center gap-y-1">
-                            <div className="flex flex-row items-center justify-center gap-x-1 font-semibold">
-                              <Copy className="h-4 w-4" /> Copied!
-                            </div>
-                            <div className="mt-1 text-xs">
-                              The link to this feature, including this activation result, has been copied to your
-                              clipboard.
-                            </div>
-                          </div>,
-                        );
-                      }}
-                    >
-                      {copyClicked ? (
-                        <>
-                          <Check className="h-3 w-3" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Share className="h-3 w-3" /> Share
-                        </>
-                      )}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={`${resultImage ? 'hidden' : 'flex'} w-[62px] cursor-pointer flex-row items-center justify-center gap-x-0.5 whitespace-pre rounded bg-slate-200 px-1.5 py-1.5 text-[9px] font-medium text-slate-600 hover:bg-slate-300 sm:px-2 sm:py-1.5 sm:text-[10.5px]`}
+                    title="Share Custom Activation Test Result"
+                    onClick={() => {
+                      const url = `${window.location.origin}/${neuron.modelId}/${neuron.layer}/${
+                        neuron.index
+                      }?defaulttesttext=${encodeURIComponent(activationResult.tokens.join(''))}`;
+                      copy(url);
+                      setCopyClicked(true);
+                      showToastMessage(
+                        <div className="flex flex-col items-center justify-center gap-y-1">
+                          <div className="flex flex-row items-center justify-center gap-x-1 font-semibold">
+                            <Copy className="h-4 w-4" /> Copied!
+                          </div>
+                          <div className="mt-1 text-xs">
+                            The link to this feature, including this activation result, has been copied to your
+                            clipboard.
+                          </div>
+                        </div>,
+                      );
+                    }}
+                  >
+                    {copyClicked ? (
+                      <>
+                        <Check className="h-3 w-3" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Share className="h-3 w-3" /> Share
+                      </>
+                    )}
+                  </button>
                 </div>
               )}
             </div>

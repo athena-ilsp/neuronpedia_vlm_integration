@@ -7,7 +7,7 @@ import {
 } from '@/components/provider/inference-activation-all-provider';
 import useNeuronDashboard from '@/lib/hooks/use-neuron-dashboard';
 import { replaceHtmlAnomalies } from '@/lib/utils/activations';
-import { collapseImageTokens, IMAGE_TOKEN_LABEL, patchLabel } from '@/lib/utils/image-prompt';
+import { collapsedIndex, collapseImageTokens, IMAGE_TOKEN_LABEL, patchLabel } from '@/lib/utils/image-prompt';
 import { signedLogHistogram } from '@/lib/utils/neuron-dashboard-histogram';
 import {
   applyNeuronDashboard,
@@ -128,8 +128,7 @@ export default function ResultItem({
   const shownIndex = result.rankedByLowest ? lowestIndex : result.maxValueIndex;
   const sortSum = searchSortIndexes.reduce((sum, index) => sum + result.values[index], 0);
 
-  // With an image, its patch tokens collapse into one token for the text view and get their own
-  // heatmap; sorting by many patches shows as one aggregated entry rather than a chip per patch.
+  // With an image: patches collapse to one token in the text view, and many sorted patches to one entry.
   const imagePositions = useMemo(() => searchImage?.info.tokenPositions ?? [], [searchImage]);
   const tokenLabel = (index: number) =>
     patchLabel(index, imagePositions, searchImage?.info.gridCols) ?? replaceHtmlAnomalies(tokens[index]);
@@ -138,12 +137,7 @@ export default function ResultItem({
     [tokens, result.values, imagePositions],
   );
   const textViewMaxIndex = textView
-    ? Math.max(
-        0,
-        imagePositions.includes(result.maxValueIndex)
-          ? textView.imageIndex
-          : textView.originalIndex.indexOf(result.maxValueIndex),
-      )
+    ? collapsedIndex(textView, result.maxValueIndex, imagePositions)
     : result.maxValueIndex;
   const imageSortIndexes = searchSortIndexes.filter((i) => imagePositions.includes(i));
   const sortEntries: { key: string; label: string; value: number }[] = [

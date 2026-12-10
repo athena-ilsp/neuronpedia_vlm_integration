@@ -49,6 +49,12 @@ class GraphChatMessage(GraphSchema):
 # ------------------------------------------------------------------------------- requests --
 
 
+IMAGE_BASE64_DESCRIPTION = (
+    "A base64 image (or data URL) shown to a vision-language model ahead of the prompt's text, "
+    "where its chat template puts an image. circuit-tracer with the interp_engine backend only."
+)
+
+
 class GraphGenerationRequest(GraphSchema):
     prompt: str = ""
     # Structured chat turns. When provided, the server renders the prompt string
@@ -69,13 +75,7 @@ class GraphGenerationRequest(GraphSchema):
     enable_qk_tracing: bool = False
     qk_top_fraction: float = 0.6
     qk_topk: int = 10
-    image_base64: str | None = Field(
-        default=None,
-        description=(
-            "A base64 image (or data URL) shown to a vision-language model ahead of the prompt's text, "
-            "where its chat template puts an image. circuit-tracer with the interp_engine backend only."
-        ),
-    )
+    image_base64: str | None = Field(default=None, description=IMAGE_BASE64_DESCRIPTION)
 
 
 class ForwardPassRequest(GraphSchema):
@@ -83,13 +83,7 @@ class ForwardPassRequest(GraphSchema):
     messages: list[GraphChatMessage] | None = None
     max_n_logits: int = 10
     desired_logit_prob: float = 0.95
-    image_base64: str | None = Field(
-        default=None,
-        description=(
-            "A base64 image (or data URL) shown to a vision-language model ahead of the prompt's text, "
-            "where its chat template puts an image. circuit-tracer with the interp_engine backend only."
-        ),
-    )
+    image_base64: str | None = Field(default=None, description=IMAGE_BASE64_DESCRIPTION)
 
 
 class SteerFeature(GraphSchema):

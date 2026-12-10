@@ -1,10 +1,6 @@
 /**
- * Display helpers for image (vision-language) prompts.
- *
- * An image expands into many placeholder tokens (256 on Gemma 3), one per patch, which would bury
- * the text in any per-token view. These collapse the patches into one token for text-shaped views,
- * and lay them out on the patch grid for image-shaped ones. Pure functions over the inference
- * server's `image` block (`ActivationImage`), so they know no model's token literals.
+ * Display helpers for image prompts. An image is many placeholder tokens (256 on Gemma 3), one per
+ * patch: these collapse them into one token for text views and lay them on the patch grid.
  */
 
 /** Label shown in place of the collapsed image patches. */
@@ -45,6 +41,11 @@ export function collapseImageTokens(
     }
   });
   return out;
+}
+
+/** Index in the collapsed view of original token `index` (the image token for any patch). */
+export function collapsedIndex(view: CollapsedImageTokens, index: number, imagePositions: number[]): number {
+  return Math.max(0, imagePositions.includes(index) ? view.imageIndex : view.originalIndex.indexOf(index));
 }
 
 /** The patch value with the largest magnitude, sign kept; 0 for no patches. */
