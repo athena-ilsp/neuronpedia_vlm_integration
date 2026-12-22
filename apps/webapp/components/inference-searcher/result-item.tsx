@@ -1,108 +1,75 @@
 import ActivationItem from '@/components/activation-item';
 import FeatureStats from '@/components/feature-stats';
 import { useGlobalContext } from '@/components/provider/global-provider';
-import { InferenceActivationAllResult } from '@/components/provider/inference-activation-all-provider';
+import {
+  InferenceActivationAllResult,
+  InferenceSearchImage,
+} from '@/components/provider/inference-activation-all-provider';
+import useNeuronDashboard from '@/lib/hooks/use-neuron-dashboard';
 import { replaceHtmlAnomalies } from '@/lib/utils/activations';
-import { ExplanationPartialWithRelations } from '@/prisma/generated/zod';
+import { collapsedIndex, collapseImageTokens, IMAGE_TOKEN_LABEL, patchLabel } from '@/lib/utils/image-prompt';
+import { signedLogHistogram } from '@/lib/utils/neuron-dashboard-histogram';
+import {
+  applyNeuronDashboard,
+  emptyNeuron,
+  NEURON_DASHBOARD_BOTTOM_DATA_SOURCE,
+  neuronDashboardExtremes,
+} from '@/lib/utils/neuron-dashboards';
+import { getSourceSetNameFromSource } from '@/lib/utils/source';
+import { ActivationPartialWithRelations, ExplanationPartialWithRelations } from '@/prisma/generated/zod';
+import { useMemo } from 'react';
+import ImagePatchGrid from './image-patch-grid';
 
-export const VLM_PATCH_CELL = 20; // px per patch cell, shared with inference-searcher
+function valueColor(value: number) {
+  return value < 0 ? 'text-red-700' : 'text-emerald-700';
+}
 
-// VLM change: 16×16 patch grid overlaid on the image, with activation highlights and optional click-to-select
-export function ImagePatchGrid({
-  patchValues,
-  maxValue,
-  imageBase64,
-  selectedPatchIndexes,
-  firstPatchTokenIndex,
-  onPatchClick,
+function MiniActivation({
+  label,
+  activation,
+  valueClassName,
+  dfa,
 }: {
-  patchValues: number[];
-  maxValue: number;
-  imageBase64: string;
-  selectedPatchIndexes?: number[];
-  firstPatchTokenIndex?: number;
-  onPatchClick?: (tokenIndex: number) => void;
+  label: string;
+  activation: ActivationPartialWithRelations;
+  valueClassName: string;
+  dfa: boolean | undefined;
 }) {
-  const COLS = 16;
-  const ROWS = Math.ceil(patchValues.length / COLS);
-  const CELL = VLM_PATCH_CELL;
+  const peakIndex = activation.maxValueTokenIndex || 0;
   return (
-    <span
-      className="relative mx-1 inline-block flex-shrink-0 align-middle"
-      style={{ width: COLS * CELL, height: ROWS * CELL }}
-    >
-      {/* base image */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={`data:image/jpeg;base64,${imageBase64}`}
-        alt="input"
-        className="absolute inset-0 h-full w-full rounded object-fill"
-      />
-      {/* one cell per patch */}
-      {patchValues.map((val, idx) => {
-        const col = idx % COLS;
-        const row = Math.floor(idx / COLS);
-        const strength = maxValue > 0 ? Math.min(val / maxValue, 1) : 0;
-        const tokenIdx = firstPatchTokenIndex !== undefined ? firstPatchTokenIndex + idx : idx;
-        const isSelected = selectedPatchIndexes?.includes(tokenIdx) ?? false;
-        const borderColor = isSelected
-          ? 'rgba(14, 165, 233, 0.95)'
-          : strength > 0
-            ? `rgba(34, 197, 94, ${0.4 + strength * 0.6})`
-            : 'rgba(255,255,255,0.18)';
-        const borderWidth = isSelected ? 3 : strength > 0 ? Math.max(1, Math.round(strength * 3)) : 1;
-        const bgColor = isSelected
-          ? 'rgba(14, 165, 233, 0.25)'
-          : strength > 0
-            ? `rgba(34, 197, 94, ${0.15 + strength * 0.55})`
-            : 'transparent';
-        // tooltip label — shown above the cell on hover
-        const tooltipText = isSelected
-          ? `Patch ${idx + 1}${val > 0 ? ` · ${val.toFixed(2)}` : ' · selected'}`
-          : val > 0
-            ? `Patch ${idx + 1} · ${val.toFixed(2)}`
-            : `Patch ${idx + 1}`;
-        // position tooltip: flip to bottom for top rows, flip to left for right edge patches
-        const tooltipTop = row < 3;
-        const tooltipRight = col >= COLS - 4;
-        return (
-          <span
-            key={idx}
-            className="group/patch"
-            onClick={onPatchClick ? (e) => { e.preventDefault(); onPatchClick(tokenIdx); } : undefined}
-            style={{
-              position: 'absolute',
-              left: col * CELL,
-              top: row * CELL,
-              width: CELL,
-              height: CELL,
-              boxSizing: 'border-box',
-              border: `${borderWidth}px solid ${borderColor}`,
-              backgroundColor: bgColor !== 'transparent' ? bgColor : undefined,
-              cursor: onPatchClick ? 'pointer' : 'default',
-              zIndex: 1,
-            }}
-          >
-            {/* hover tooltip */}
-            <span
-              style={{
-                position: 'absolute',
-                [tooltipTop ? 'top' : 'bottom']: '100%',
-                [tooltipRight ? 'right' : 'left']: 0,
-                marginTop: tooltipTop ? 2 : undefined,
-                marginBottom: tooltipTop ? undefined : 2,
-                whiteSpace: 'nowrap',
-                pointerEvents: 'none',
-                zIndex: 50,
-              }}
-              className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-lg group-hover/patch:block"
-            >
-              {tooltipText}
+    <>
+      <div className="mb-0.5 mt-3 text-left text-[12px] font-bold uppercase text-slate-600">{label}</div>
+      <div className="mt-1 flex flex-row gap-x-2">
+        {activation.tokens && activation.values && (
+          <div className="flex flex-col items-center gap-y-0.5 px-2 text-xs text-slate-700">
+            <span className="whitespace-pre rounded bg-slate-200 px-1 font-mono font-medium">
+              {replaceHtmlAnomalies(activation.tokens[peakIndex])}
             </span>
-          </span>
-        );
-      })}
-    </span>
+            <span className={`mt-0 text-[11px] ${valueClassName}`}>{activation.values[peakIndex].toFixed(1)}</span>
+          </div>
+        )}
+        <ActivationItem
+          showLineBreaks={false}
+          activation={{
+            values: activation.values,
+            tokens: activation.tokens,
+            maxValueTokenIndex: activation.maxValueTokenIndex,
+            maxValue: activation.maxValue,
+            // A bottom row centers on, and colors by, its most negative value.
+            minValue: activation.minValue,
+            dataSource: activation.dataSource,
+            dfaValues: activation.dfaValues,
+            dfaMaxValue: activation.dfaMaxValue,
+            dfaTargetIndex: activation.dfaTargetIndex,
+          }}
+          enableExpanding={false}
+          tokensToDisplayAroundMaxActToken={10}
+          overrideLeading="leading-none"
+          overrideTextSize="text-xs"
+          dfa={dfa}
+        />
+      </div>
+    </>
   );
 }
 
@@ -112,41 +79,82 @@ export default function ResultItem({
   topExplanation,
   searchSortIndexes,
   showDashboards,
-  searchImageBase64,
-  onPatchClick,
+  searchImage,
 }: {
   result: InferenceActivationAllResult;
   tokens: string[];
   topExplanation: ExplanationPartialWithRelations | undefined;
   searchSortIndexes: number[];
   showDashboards: boolean;
-  searchImageBase64?: string;
-  onPatchClick?: (tokenIndex: number) => void;
+  searchImage?: InferenceSearchImage;
 }) {
   const { getSourceSet } = useGlobalContext();
+  const sourceSetName = getSourceSetNameFromSource(result.layer);
+  const externalDashboardsUrl = getSourceSet(result.modelId, sourceSetName)?.externalDashboardsUrl;
+  // Loads after the results show, and only while dashboards are shown.
+  const externalDashboard = useNeuronDashboard(
+    showDashboards ? externalDashboardsUrl : null,
+    result.modelId,
+    result.layer,
+    result.index,
+  );
+  const shownNeuron = useMemo(
+    () =>
+      externalDashboard.status === 'ready'
+        ? applyNeuronDashboard(
+            result.neuron ?? emptyNeuron(result.modelId, result.layer, result.index, sourceSetName),
+            externalDashboard.dashboard,
+          )
+        : result.neuron,
+    [externalDashboard, result, sourceSetName],
+  );
+  const logHistogram = useMemo(
+    () => (externalDashboard.status === 'ready' ? signedLogHistogram(externalDashboard.dashboard.record) : undefined),
+    [externalDashboard],
+  );
+  const extremes = useMemo(
+    () =>
+      externalDashboard.status === 'ready'
+        ? neuronDashboardExtremes(externalDashboard.dashboard, result)
+        : { top: result.neuron?.activations?.[0], bottom: undefined },
+    [externalDashboard, result],
+  );
+  const dfa = getSourceSet(result.modelId, sourceSetName)?.showDfa;
+  const lowestIndex = useMemo(
+    () => result.values.reduce((lowest, value, i) => (value < result.values[lowest] ? i : lowest), 0),
+    [result.values],
+  );
+  // A negative match shows its lowest token, not its highest.
+  const shownIndex = result.rankedByLowest ? lowestIndex : result.maxValueIndex;
+  const sortSum = searchSortIndexes.reduce((sum, index) => sum + result.values[index], 0);
 
-  // VLM change: build display tokens and patch info
-  const firstPatchIdx = tokens.findIndex((t) => t === '<image_soft_token>');
-  const hasImageTokens = firstPatchIdx !== -1 && !!searchImageBase64;
-  // For non-image tokens, strip out image patch tokens and remap values
-  const textOnlyTokens = hasImageTokens ? tokens.filter((t) => t !== '<image_soft_token>') : tokens;
-  const textOnlyValues = hasImageTokens
-    ? result.values.filter((_, i) => tokens[i] !== '<image_soft_token>')
-    : result.values;
-  const patchValues = hasImageTokens ? tokens.map((t, i) => (t === '<image_soft_token>' ? result.values[i] : 0)).filter((_, i) => tokens[i] === '<image_soft_token>') : [];
-  const patchMaxValue = patchValues.length > 0 ? Math.max(...patchValues) : 0;
-  // Remap maxValueIndex for text-only display
-  let displayMaxValueIndex = result.maxValueIndex;
-  if (hasImageTokens) {
-    const isMaxInPatch = tokens[result.maxValueIndex] === '<image_soft_token>';
-    if (isMaxInPatch) {
-      displayMaxValueIndex = 0;
-    } else {
-      displayMaxValueIndex = tokens.slice(0, result.maxValueIndex).filter((t) => t !== '<image_soft_token>').length;
-    }
-  }
-  const displayTokens = hasImageTokens ? textOnlyTokens : tokens;
-  const displayValues = hasImageTokens ? textOnlyValues : result.values;
+  // With an image: patches collapse to one token in the text view, and many sorted patches to one entry.
+  const imagePositions = useMemo(() => searchImage?.info.tokenPositions ?? [], [searchImage]);
+  const tokenLabel = (index: number) =>
+    patchLabel(index, imagePositions, searchImage?.info.gridCols) ?? replaceHtmlAnomalies(tokens[index]);
+  const textView = useMemo(
+    () => (imagePositions.length > 0 ? collapseImageTokens(tokens, result.values, imagePositions) : undefined),
+    [tokens, result.values, imagePositions],
+  );
+  const textViewMaxIndex = textView
+    ? collapsedIndex(textView, result.maxValueIndex, imagePositions)
+    : result.maxValueIndex;
+  const imageSortIndexes = searchSortIndexes.filter((i) => imagePositions.includes(i));
+  const sortEntries: { key: string; label: string; value: number }[] = [
+    ...searchSortIndexes
+      .filter((i) => imageSortIndexes.length <= 1 || !imagePositions.includes(i))
+      .map((i) => ({ key: `${i}`, label: tokenLabel(i), value: result.values[i] })),
+    ...(imageSortIndexes.length > 1
+      ? [
+          {
+            key: 'image',
+            label: `${IMAGE_TOKEN_LABEL} \u00d7${imageSortIndexes.length}`,
+            value: imageSortIndexes.reduce((sum, i) => sum + result.values[i], 0),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <a
       href={`/${result.modelId}/${result.layer}/${result.index}`}
@@ -173,6 +181,14 @@ export default function ResultItem({
           <span className="mb-2.5 rounded-md px-2 py-1 text-[10px] font-bold uppercase text-slate-600 group-hover:bg-sky-200 sm:mb-1 sm:text-xs">
             {result.layer}:{result.index}
           </span>
+          {result.rankedByLowest && (
+            <span
+              className="rounded bg-red-50 px-1.5 py-0.5 font-sans text-[10px] font-bold uppercase text-red-600"
+              title="This neuron matched by how rarely it goes this negative, not by a high activation."
+            >
+              Negative Match
+            </span>
+          )}
         </div>
         <div className="flex basis-8/12 flex-col sm:basis-9/12">
           <div className={`mt-0 flex ${searchSortIndexes.length > 0 ? 'flex-col' : 'flex-row items-center'} gap-x-2`}>
@@ -181,116 +197,97 @@ export default function ResultItem({
                 {searchSortIndexes.length > 1 && (
                   <div className="sticky left-0 flex flex-col items-center justify-center gap-y-0.5 bg-white pr-1">
                     <div className="px-1 text-[10px] font-bold uppercase text-slate-400">Sum</div>
-                    <span className="mt-0 text-[11px] text-emerald-700">
-                      {searchSortIndexes
-                        .map((index) => result.values[index])
-                        .reduce((a, b) => a + b, 0)
-                        .toFixed(1)}
-                    </span>
+                    <span className={`mt-0 text-[11px] ${valueColor(sortSum)}`}>{sortSum.toFixed(1)}</span>
                   </div>
                 )}
-                {searchSortIndexes.map((searchSortIndex) => (
-                  <div key={searchSortIndex} className="flex flex-col items-center justify-center gap-y-0.5">
+                {sortEntries.map((entry) => (
+                  <div key={entry.key} className="flex flex-col items-center justify-center gap-y-0.5">
                     <div className="whitespace-pre rounded bg-slate-200 px-1 font-mono text-xs font-medium">
-                      {replaceHtmlAnomalies(tokens[searchSortIndex])}
+                      {entry.label}
                     </div>
-                    <span className="mt-0 text-[11px] text-emerald-700">
-                      {result.values[searchSortIndex].toFixed(1)}
-                    </span>
+                    <span className={`mt-0 text-[11px] ${valueColor(entry.value)}`}>{entry.value.toFixed(1)}</span>
                   </div>
                 ))}
               </div>
             ) : (
               <div className="flex flex-col items-center gap-y-0.5 px-2 text-xs text-slate-700">
                 <div className="whitespace-pre rounded bg-slate-200 px-1 font-mono font-medium">
-                  {hasImageTokens && tokens[result.maxValueIndex] === '<image_soft_token>'
-                    ? `Patch ${result.maxValueIndex - tokens.findIndex((t) => t === '<image_soft_token>') + 1}`
-                    : replaceHtmlAnomalies(displayTokens[displayMaxValueIndex])}
+                  {tokenLabel(shownIndex)}
                 </div>
-                <span className="mt-0 text-[11px] text-emerald-700">{result.maxValue.toFixed(1)}</span>
+                <span className={`mt-0 text-[11px] ${valueColor(result.values[shownIndex])}`}>
+                  {result.values[shownIndex].toFixed(1)}
+                </span>
               </div>
             )}
-            <div className="flex flex-row flex-wrap items-center gap-x-1">
-              {displayTokens.length > 0 && (
-                <ActivationItem
-                  showLineBreaks={false}
-                  activation={{
-                    values: displayValues,
-                    tokens: displayTokens,
-                    maxValueTokenIndex: displayMaxValueIndex,
-                    maxValue: result.maxValue,
-                    dfaValues: result.dfaValues,
-                    dfaMaxValue: result.dfaMaxValue,
-                    dfaTargetIndex: result.dfaTargetIndex,
-                  }}
-                  enableExpanding={false}
-                  overrideLeading="leading-none"
-                  overrideTextSize="text-xs"
-                  dfa={getSourceSet(result.neuron?.modelId || '', result.neuron?.sourceSetName || '')?.showDfa}
-                />
-              )}
-              {hasImageTokens && (
-                <ImagePatchGrid
-                  patchValues={patchValues}
-                  maxValue={patchMaxValue}
-                  imageBase64={searchImageBase64!}
-                  selectedPatchIndexes={searchSortIndexes}
-                  firstPatchTokenIndex={firstPatchIdx}
-                  onPatchClick={onPatchClick}
-                />
-              )}
-            </div>
+            <ActivationItem
+              showLineBreaks={false}
+              activation={{
+                values: textView?.values ?? result.values,
+                tokens: textView?.tokens ?? tokens,
+                maxValueTokenIndex: textViewMaxIndex,
+                maxValue: result.maxValue,
+                ...(result.rankedByLowest && {
+                  minValue: result.values[lowestIndex],
+                  dataSource: NEURON_DASHBOARD_BOTTOM_DATA_SOURCE,
+                }),
+                dfaValues: result.dfaValues,
+                dfaMaxValue: result.dfaMaxValue,
+                dfaTargetIndex: result.dfaTargetIndex,
+              }}
+              enableExpanding={false}
+              overrideLeading="leading-none"
+              overrideTextSize="text-xs"
+              dfa={dfa}
+            />
+            {searchImage && (
+              <ImagePatchGrid
+                imageSrc={searchImage.imageBase64}
+                rows={searchImage.info.gridRows}
+                cols={searchImage.info.gridCols}
+                positions={imagePositions}
+                values={result.values}
+                sizePx={200}
+              />
+            )}
           </div>
 
-          {showDashboards && result.neuron && (
+          {showDashboards && externalDashboard.status === 'loading' && (
+            <div className="mt-3 flex h-16 items-center justify-center rounded-md border border-slate-200 text-xs font-medium text-slate-400">
+              Loading dashboard...
+            </div>
+          )}
+          {showDashboards && externalDashboard.status === 'error' && (
+            <div className="mt-3 rounded-md border border-slate-200 px-3 py-2 text-xs text-red-600">
+              Could not load this dashboard.
+            </div>
+          )}
+          {showDashboards && externalDashboard.status !== 'loading' && shownNeuron && (
             <div className="mt-3 flex flex-col rounded-md border border-slate-200 px-3 pb-3">
-              {result.neuron && result.neuron.activations && result.neuron.activations[0] && (
-                <>
-                  <div className="mb-0.5 mt-3 text-left text-[12px] font-bold uppercase text-slate-600">
-                    Top Activation
-                  </div>
-                  <div className="mt-1 flex flex-row gap-x-2">
-                    {result.neuron.activations &&
-                      result.neuron.activations.length > 0 &&
-                      result.neuron.activations[0].tokens &&
-                      result.neuron.activations[0].values && (
-                        <div className="flex flex-col items-center gap-y-0.5 px-2 text-xs text-slate-700">
-                          <span className="whitespace-pre rounded bg-slate-200 px-1 font-mono font-medium">
-                            {replaceHtmlAnomalies(
-                              result.neuron.activations[0].tokens[result.neuron.activations[0].maxValueTokenIndex || 0],
-                            )}
-                          </span>
-                          <span className="mt-0 text-[11px] text-emerald-700">
-                            {result.neuron.activations[0].values[
-                              result.neuron.activations[0].maxValueTokenIndex || 0
-                            ].toFixed(1)}
-                          </span>
-                        </div>
-                      )}
-                    <ActivationItem
-                      showLineBreaks={false}
-                      activation={{
-                        values: result.neuron.activations[0].values,
-                        tokens: result.neuron.activations[0].tokens,
-                        maxValueTokenIndex: result.neuron.activations[0].maxValueTokenIndex,
-                        maxValue: result.neuron.activations[0].maxValue,
-                        dfaValues: result.neuron.activations[0].dfaValues,
-                        dfaMaxValue: result.neuron.activations[0].dfaMaxValue,
-                        dfaTargetIndex: result.neuron.activations[0].dfaTargetIndex,
-                      }}
-                      enableExpanding={false}
-                      tokensToDisplayAroundMaxActToken={10}
-                      overrideLeading="leading-none"
-                      overrideTextSize="text-xs"
-                      dfa={getSourceSet(result.neuron?.modelId, result.neuron?.sourceSetName || '')?.showDfa}
-                    />
-                  </div>
-                </>
+              {extremes.top && (
+                <MiniActivation
+                  label="Top Activation"
+                  activation={extremes.top}
+                  valueClassName="text-emerald-700"
+                  dfa={dfa}
+                />
+              )}
+              {extremes.bottom && (
+                <MiniActivation
+                  label="Bottom Activation"
+                  activation={extremes.bottom}
+                  valueClassName="text-red-700"
+                  dfa={dfa}
+                />
               )}
 
-              {result.neuron?.pos_str && result.neuron?.pos_str.length > 0 && (
+              {shownNeuron.pos_str && shownNeuron.pos_str.length > 0 && (
                 <div className="pointer-events-none mb-0 mt-2 pt-2">
-                  <FeatureStats currentNeuron={result.neuron} />
+                  {/* Records have more logits than fit here, and the row is a link, so "Show More" cannot be clicked */}
+                  <FeatureStats
+                    currentNeuron={shownNeuron}
+                    signedLogHistogram={logHistogram}
+                    forceMiniStats={externalDashboard.status === 'ready'}
+                  />
                 </div>
               )}
             </div>

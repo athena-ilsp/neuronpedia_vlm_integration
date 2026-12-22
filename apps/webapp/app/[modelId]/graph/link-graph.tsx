@@ -1,8 +1,7 @@
-/* eslint-disable no-param-reassign */
-
 import { useGraphContext } from '@/components/provider/graph-provider';
 import { useGraphStateContext } from '@/components/provider/graph-state-provider';
 import { useScreenSize } from '@/lib/hooks/use-screen-size';
+import { patchCell } from '@/lib/utils/image-prompt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import d3 from './d3-jetpack';
 import GraphControls, { MIN_TOKENS_TO_ALLOW_HORIZONTAL_SCROLL } from './graph-controls';
@@ -184,10 +183,9 @@ export default function LinkGraph() {
     if (!closestPoint.pos) return null;
     let closestDistance = distance(mouseX, mouseY, closestPoint.pos[0], closestPoint.pos[1]);
 
-    // eslint-disable-next-line
     for (let i = 1; i < points.length; i++) {
       const point = points[i];
-      // eslint-disable-next-line
+
       if (!point.pos) continue;
       const dist = distance(mouseX, mouseY, point.pos[0], point.pos[1]);
       if (dist < closestDistance) {
@@ -220,7 +218,7 @@ export default function LinkGraph() {
         return;
       }
       // Get the hovered node
-      const node: CLTGraphNode | undefined = data.nodes.find((n) => n.featureId === hoveredId);
+      const node: CLTGraphNode | undefined = data.nodes.find((n) => n.nodeId === hoveredId);
 
       // If we couldn't find a node, clear all tmpHoveredLink values
       if (!node) {
@@ -389,7 +387,7 @@ export default function LinkGraph() {
 
       // Update hover circle visibility
       hoverSel.style('display', (d: any) => {
-        if (d.featureId === hoveredId) {
+        if (d.nodeId === hoveredId) {
           return '';
         }
         return 'none';
@@ -715,7 +713,7 @@ export default function LinkGraph() {
     const data = selectedGraph as CLTGraphExtended;
     let nodes = filterNodes(data, data.nodes, selectedGraph, visState, clickedIdRef.current);
     if (clientCheckClaudeMode()) {
-      nodes = nodes.filter((d) => d.feature_type !== 'mlp reconstruction error');
+      nodes = nodes.filter((d) => d.feature_type !== 'mlp reconstruction error' && d.feature_type !== 'lorsa error');
     }
 
     // Set up the base SVG container
@@ -742,7 +740,7 @@ export default function LinkGraph() {
     const svgBot = bottomContainer.append('g').attr('class', 'svg-bot');
 
     // Create canvas elements for different link layers
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
     canvasRefs.current.forEach((ref, i) => {
       const canvasId = `canvas-layer-${i}`;
 
@@ -815,38 +813,26 @@ export default function LinkGraph() {
     const nonUndefinedNodes = nodes.filter((d) => d.ctx_idx !== undefined);
     const earliestCtxWithNodes = d3.min(nonUndefinedNodes, (d) => d.ctx_idx as number) || 0;
 
-    // VLM: when prompt has an image, hide image-placeholder columns that contribute no real
-    // signal. Image inputs explode the X axis with 256 identical patch columns; circuit-tracer
-    // always emits an "embedding" node per position, so naive "0 nodes" filtering doesn't help.
-    // A column counts as "informative" if it has at least one feature/transcoder/error node
-    // (anything other than just an embedding node).
+    // Image patches (256 on Gemma 3): collapse a patch column unless a non-embedding node survived pruning there.
     const imageInput = data.metadata.image_input;
-    const imagePositionsSet = new Set<number>(imageInput?.image_positions ?? []);
-    const isInformativeImageNode = (n: { feature_type?: string }) =>
-      n.feature_type !== undefined && n.feature_type !== 'embedding';
-    // Lookup: ctxIdx -> {row, col} grid position within the image patch grid.
-    const imagePatchOf = new Map<number, { row: number; col: number; index: number }>();
-    if (imageInput) {
-      const cols = imageInput.grid_cols;
-      imageInput.image_positions.forEach((ctxIdx, k) => {
-        imagePatchOf.set(ctxIdx, { row: Math.floor(k / cols), col: k % cols, index: k });
-      });
-    }
+    const imagePatchAt = new Map<number, { row: number; col: number }>(
+      (imageInput?.image_positions ?? []).map((ctxIdx, k) => [ctxIdx, patchCell(k, imageInput?.grid_cols ?? 1)]),
+    );
+    const isTracedNode = (d: CLTGraphNode) => d.feature_type !== 'embedding';
+    const isEmptyPatchColumn = (ctxIdx: number, group: CLTGraphNode[]) =>
+      imagePatchAt.has(ctxIdx) && !group.some(isTracedNode);
 
     let cumsum = 0;
     const ctxCounts: ContextCount[] = [];
 
     // Generate context counts
     const maxCtxIdx = d3.max(nonUndefinedNodes, (d) => d.ctx_idx as number) || 0;
-    // eslint-disable-next-line
+
     for (let ctxIdx = 0; ctxIdx <= maxCtxIdx; ctxIdx++) {
       let maxCount = 1;
       if (ctxIdx >= earliestCtxWithNodes) {
         const group = nodes.filter((d) => d.ctx_idx === ctxIdx);
-        const isImageCol = imagePositionsSet.has(ctxIdx);
-        const hasInformative = group.some(isInformativeImageNode);
-        if (isImageCol && !hasInformative) {
-          // Collapse: zero width, no advance to cumsum.
+        if (isEmptyPatchColumn(ctxIdx, group)) {
           maxCount = 0;
         } else if (group.length > 0) {
           const groupedByStream = d3.nestBy(group, (d) => d.streamIdx?.toString() || '0');
@@ -932,7 +918,7 @@ export default function LinkGraph() {
     ctxCounts.forEach((d, i) => {
       if (i < ctxCounts.length) {
         const colWidth = c.x(d.ctx_idx + 1) - c.x(ctxCounts[i].ctx_idx);
-        // eslint-disable-next-line
+
         d.width = colWidth;
       }
     });
@@ -943,7 +929,7 @@ export default function LinkGraph() {
     // Find the tightest spacing between nodes and use for all ctx (but don't go below 20)
     ctxCounts.forEach((d) => {
       const availableWidth = (d.width || 0) - padR;
-      // eslint-disable-next-line
+
       d.minS = availableWidth / d.maxCount;
     });
 
@@ -966,7 +952,7 @@ export default function LinkGraph() {
         } else {
           d.xOffset = ctxWidth - (padR / 2 + i * s);
         }
-        // eslint-disable-next-line
+
         d.yOffset = 0;
       });
     });
@@ -985,7 +971,6 @@ export default function LinkGraph() {
       const yBand = c.y(effectiveStreamIdx);
       if (yBand === undefined) return;
 
-      // eslint-disable-next-line
       d.pos = [xPos, yBand + c.y.bandwidth() / 2 + (d.yOffset || 0)];
     });
 
@@ -1012,7 +997,9 @@ export default function LinkGraph() {
         return `translate(${pos[0]},${pos[1]})`;
       })
       .text((d) => featureTypeToText(d.feature_type))
-      .attr('opacity', (d) => (d.feature_type === 'mlp reconstruction error' ? 0.35 : 1))
+      .attr('opacity', (d) =>
+        d.feature_type === 'mlp reconstruction error' || d.feature_type === 'lorsa error' ? 0.35 : 1,
+      )
       .attr('font-family', 'Arial')
       .attr('font-size', (d) => featureTypeToTextSize(isMobile, d.feature_type)) // weird safari mobile bug where it renders the diamond too large
       .attr('fill', (d) => d.nodeColor || '#000')
@@ -1033,7 +1020,7 @@ export default function LinkGraph() {
         return `translate(${pos[0]},${pos[1]})`;
       })
       .attr('r', 6)
-      .attr('cy', 0.5)
+      .attr('cy', (d) => (d.feature_type === 'lorsa' ? 1 : 0.5))
       .attr('stroke', '#f0f')
       .attr('stroke-width', 2)
       .attr('stroke-dasharray', '2 2')
@@ -1134,7 +1121,7 @@ export default function LinkGraph() {
           clearClickedState(onClickedChange);
         } else {
           // Handle clicking on a node
-          // eslint-disable-next-line
+
           if (event.metaKey || event.ctrlKey) {
             // Toggle pinned state with meta/ctrl key
             const newPinnedIds = togglePin(closestNode.nodeId || '');
@@ -1160,8 +1147,6 @@ export default function LinkGraph() {
       });
 
     // Add x axis text/lines for prompt tokens
-    // VLM: drop image-placeholder columns that only contain trivial embedding markers
-    // (no transcoder feature nodes, no MLP errors). Matches the x-scale collapse above.
     const promptTicks = data.metadata.prompt_tokens
       .slice(earliestCtxWithNodes)
       .map((token, i) => {
@@ -1170,7 +1155,7 @@ export default function LinkGraph() {
         const hasEmbed = mNodes.some((d) => d.feature_type === 'embedding');
         return { token, ctx_idx: ctxIdx, mNodes, hasEmbed };
       })
-      .filter((tick) => !(imagePositionsSet.has(tick.ctx_idx) && !tick.mNodes.some(isInformativeImageNode)));
+      .filter((d) => !isEmptyPatchColumn(d.ctx_idx, d.mNodes));
 
     const xTickSel = c.svgBot
       .selectAll('g.prompt-token')
@@ -1188,22 +1173,8 @@ export default function LinkGraph() {
       .attr('stroke', '#B0AEA6')
       .attr('d', `M-${padR + 3.5},${-c.y.bandwidth() / 2 + 6}V${8}`);
 
-    // VLM: insert an <svg:defs> block with a per-graph clip-path that crops the full
-    // base64 image to one patch tile. Patch size on screen is fixed (16 px square).
-    const PATCH_TILE_PX = 16;
-    if (imageInput) {
-      const defs = c.svgBot.append('defs').attr('class', 'vlm-patch-defs');
-      defs
-        .append('clipPath')
-        .attr('id', 'vlm-patch-clip')
-        .append('rect')
-        .attr('width', PATCH_TILE_PX)
-        .attr('height', PATCH_TILE_PX);
-    }
-
-    // For text-token columns, render the text label (existing behaviour).
     xTickSel
-      .filter((d) => d.hasEmbed && !imagePatchOf.has(d.ctx_idx))
+      .filter((d) => d.hasEmbed && !imagePatchAt.has(d.ctx_idx))
       .append('g')
       .attr('transform', `translate(${X_LABEL_OFFSET})`)
       .append('text')
@@ -1216,54 +1187,23 @@ export default function LinkGraph() {
       .attr('font-size', 10)
       .attr('fill', '#334155');
 
-    // VLM: for image-patch columns, render the corresponding cropped patch tile from the
-    // full base64 image. We embed the full image at GRID_ROWS*PATCH_TILE_PX size and use a
-    // clip-path + transform to expose only the patch we want.
-    if (imageInput) {
-      const fullImgDataUrl = imageInput.image_base64.startsWith('data:')
-        ? imageInput.image_base64
-        : `data:image/png;base64,${imageInput.image_base64}`;
-      const gridRows = imageInput.grid_rows;
-      const gridCols = imageInput.grid_cols;
-      const fullW = gridCols * PATCH_TILE_PX;
-      const fullH = gridRows * PATCH_TILE_PX;
-
-      xTickSel
-        .filter((d) => imagePatchOf.has(d.ctx_idx))
-        .append('g')
-        .attr('class', 'vlm-patch-tile')
-        .attr('transform', `translate(-${PATCH_TILE_PX / 2}, 4)`)
-        .each(function (d) {
-          const patch = imagePatchOf.get(d.ctx_idx)!;
-          const sel = d3.select(this);
-          // Clip viewport: only the patch tile is visible.
-          sel
-            .append('clipPath')
-            .attr('id', `vlm-patch-clip-${d.ctx_idx}`)
-            .append('rect')
-            .attr('width', PATCH_TILE_PX)
-            .attr('height', PATCH_TILE_PX);
-          sel
-            .append('image')
-            .attr('href', fullImgDataUrl)
-            .attr('width', fullW)
-            .attr('height', fullH)
-            .attr('x', -patch.col * PATCH_TILE_PX)
-            .attr('y', -patch.row * PATCH_TILE_PX)
-            .attr('clip-path', `url(#vlm-patch-clip-${d.ctx_idx})`)
-            .attr('preserveAspectRatio', 'none');
-          // Subtle border around the tile to separate adjacent patches.
-          sel
-            .append('rect')
-            .attr('width', PATCH_TILE_PX)
-            .attr('height', PATCH_TILE_PX)
-            .attr('fill', 'none')
-            .attr('stroke', '#94a3b8')
-            .attr('stroke-width', 0.5);
-          // Tooltip with patch (row, col) for debugging / clarity on hover.
-          sel.append('title').text(`patch (${patch.row}, ${patch.col})`);
-        });
-    }
+    // Label image patch columns with their grid cell (row,column from 1).
+    xTickSel
+      .filter((d) => imagePatchAt.has(d.ctx_idx))
+      .append('g')
+      .attr('transform', `translate(${X_LABEL_OFFSET})`)
+      .append('text')
+      .text((d) => {
+        const { row, col } = imagePatchAt.get(d.ctx_idx) ?? { row: 0, col: 0 };
+        return `▦${row + 1},${col + 1}`;
+      })
+      .attr('x', -3)
+      .attr('y', 10)
+      .attr('text-anchor', 'middle')
+      .attr('transform', `rotate(-${X_LABEL_ROTATION_DEGREES})`)
+      .attr('dominant-baseline', 'middle')
+      .attr('font-size', 10)
+      .attr('fill', '#047857');
 
     // Add logit ticks
     const logitTickSel = c.svgBot
@@ -1377,7 +1317,7 @@ export default function LinkGraph() {
             }),
         }}
       >
-      {/* <div className="mb-3 mt-2 flex w-full flex-row items-center justify-start gap-x-2">
+        {/* <div className="mb-3 mt-2 flex w-full flex-row items-center justify-start gap-x-2">
         <div className="text-sm font-bold text-slate-600">Link Graph</div>
         <CustomTooltip wide trigger={<QuestionMarkCircledIcon className="h-4 w-4 text-slate-500" />}>
           <div className="flex flex-col">
@@ -1386,54 +1326,54 @@ export default function LinkGraph() {
         </CustomTooltip>
       </div> */}
 
-      <GraphControls
-        selectedGraph={selectedGraph}
-        visState={visState}
-        updateVisStateField={updateVisStateField}
-        allowScroll={allowScroll}
-        setAllowScroll={setAllowScroll}
-        shouldDoHorizontalScroll={shouldDoHorizontalScroll}
-        isExpanded={isExpanded}
-        setIsExpanded={setIsExpanded}
-      />
-      <div className="tooltip tooltip-hidden" />
-      <svg
-        className="absolute top-0 z-0 h-full"
-        style={{
-          ...(shouldDoHorizontalScroll
-            ? {
-                overflowX: 'scroll',
-                width: `${svgWidth}%`,
-              }
-            : { width: '100%', height: 'calc(100% - 6px)' }),
-        }}
-        ref={bottomRef}
-      />
-      <svg
-        className="absolute top-0 z-0 h-full"
-        style={{
-          ...(shouldDoHorizontalScroll
-            ? {
-                overflowX: 'scroll',
-                width: `${svgWidth}%`,
-              }
-            : { width: '100%', height: 'calc(100% - 6px)' }),
-        }}
-        ref={middleRef}
-      />
-      <svg
-        className="absolute top-0 z-0 h-full"
-        style={{
-          ...(shouldDoHorizontalScroll
-            ? {
-                overflowX: 'scroll',
-                width: `${svgWidth}%`,
-              }
-            : { width: '100%', height: 'calc(100% - 6px)' }),
-        }}
-        ref={svgRef}
-      />
-    </div>
+        <GraphControls
+          selectedGraph={selectedGraph}
+          visState={visState}
+          updateVisStateField={updateVisStateField}
+          allowScroll={allowScroll}
+          setAllowScroll={setAllowScroll}
+          shouldDoHorizontalScroll={shouldDoHorizontalScroll}
+          isExpanded={isExpanded}
+          setIsExpanded={setIsExpanded}
+        />
+        <div className="tooltip tooltip-hidden" />
+        <svg
+          className="absolute top-0 z-0 h-full"
+          style={{
+            ...(shouldDoHorizontalScroll
+              ? {
+                  overflowX: 'scroll',
+                  width: `${svgWidth}%`,
+                }
+              : { width: '100%', height: 'calc(100% - 6px)' }),
+          }}
+          ref={bottomRef}
+        />
+        <svg
+          className="absolute top-0 z-0 h-full"
+          style={{
+            ...(shouldDoHorizontalScroll
+              ? {
+                  overflowX: 'scroll',
+                  width: `${svgWidth}%`,
+                }
+              : { width: '100%', height: 'calc(100% - 6px)' }),
+          }}
+          ref={middleRef}
+        />
+        <svg
+          className="absolute top-0 z-0 h-full"
+          style={{
+            ...(shouldDoHorizontalScroll
+              ? {
+                  overflowX: 'scroll',
+                  width: `${svgWidth}%`,
+                }
+              : { width: '100%', height: 'calc(100% - 6px)' }),
+          }}
+          ref={svgRef}
+        />
+      </div>
     </>
   );
 }

@@ -3,12 +3,12 @@
 import { SteerResult } from '@/app/api/steer/route';
 import { useGlobalContext } from '@/components/provider/global-provider';
 import { LoadingSquare } from '@/components/svg/loading-square';
+import { NPLogprob, NPSteerMethod } from '@/lib/api/inference-types';
 import { IS_ACTUALLY_NEURONPEDIA_ORG } from '@/lib/env';
 import { STEER_MAX_PROMPT_CHARS, SteerFeature } from '@/lib/utils/steer';
 import copy from 'copy-to-clipboard';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { ArrowUp, RotateCcw, Share, X } from 'lucide-react';
-import { NPLogprob, NPSteerMethod } from 'neuronpedia-inference-client';
 import { useRef } from 'react';
 import ReactTextareaAutosize from 'react-textarea-autosize';
 import CustomTooltip from '../custom-tooltip';
@@ -17,6 +17,8 @@ export default function SteerCompletion({
   showSettingsOnMobile,
   isSteering,
   setIsSteering,
+  completionPrompt,
+  setCompletionPrompt,
   defaultCompletionText,
   setDefaultCompletionText,
   defaultCompletionLogProbs,
@@ -35,7 +37,7 @@ export default function SteerCompletion({
   setUrl,
   temperature,
   steerTokens,
-  freqPenalty,
+  presencePenalty,
   randomSeed,
   seed,
   strMultiple,
@@ -44,6 +46,8 @@ export default function SteerCompletion({
   showSettingsOnMobile: boolean;
   isSteering: boolean;
   setIsSteering: (isSteering: boolean) => void;
+  completionPrompt: string;
+  setCompletionPrompt: (text: string) => void;
   defaultCompletionText: string;
   setDefaultCompletionText: (text: string) => void;
   defaultCompletionLogProbs: NPLogprob[] | null;
@@ -62,7 +66,7 @@ export default function SteerCompletion({
   setUrl: (url: string) => void;
   temperature: number;
   steerTokens: number;
-  freqPenalty: number;
+  presencePenalty: number;
   randomSeed: boolean;
   seed: number;
   strMultiple: number;
@@ -86,25 +90,21 @@ export default function SteerCompletion({
       alert('Please enter a message.');
       return;
     }
-    setIsSteering(true);
-
-    setDefaultCompletionText(typedInText);
-    setSteeredCompletionText(typedInText);
-    setDefaultCompletionLogProbs(null);
-    setSteeredCompletionLogProbs(null);
-
     // check for character limit
     if (typedInText.length >= STEER_MAX_PROMPT_CHARS) {
       alert(
         `Sorry, we limit the length of each completion.\nPlease keep your completion text under ${STEER_MAX_PROMPT_CHARS} characters.`,
       );
-      setDefaultCompletionText('');
-      setSteeredCompletionText('');
-      setDefaultCompletionLogProbs(null);
-      setSteeredCompletionLogProbs(null);
-      setIsSteering(false);
       return;
     }
+
+    setIsSteering(true);
+
+    setCompletionPrompt(typedInText);
+    setDefaultCompletionText('');
+    setSteeredCompletionText('');
+    setDefaultCompletionLogProbs(null);
+    setSteeredCompletionLogProbs(null);
 
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -123,7 +123,7 @@ export default function SteerCompletion({
           features: selectedFeatures,
           temperature,
           n_tokens: steerTokens,
-          freq_penalty: freqPenalty,
+          presence_penalty: presencePenalty,
           seed: randomSeed ? Math.floor(Math.random() * 200000000 - 100000000) : seed,
           strength_multiplier: strMultiple,
           steer_method: steerMethod,
@@ -143,6 +143,7 @@ export default function SteerCompletion({
         }
         showToastServerError();
         setIsSteering(false);
+        setCompletionPrompt('');
         setDefaultCompletionText('');
         setSteeredCompletionText('');
         setDefaultCompletionLogProbs(null);
@@ -157,7 +158,6 @@ export default function SteerCompletion({
           .pipeThrough(new EventSourceParserStream())
           .getReader();
 
-        // eslint-disable-next-line
         while (true) {
           // eslint-disable-next-line
           const { done, value } = await reader.read();
@@ -187,6 +187,7 @@ export default function SteerCompletion({
       if (error instanceof DOMException && error.name === 'AbortError') {
         showToastMessage('Steering aborted.');
         setIsSteering(false);
+        setCompletionPrompt('');
         setDefaultCompletionText('');
         setSteeredCompletionText('');
       } else {
@@ -249,39 +250,36 @@ export default function SteerCompletion({
 
   return (
     <div
-      className={`relative h-full max-h-[calc(100dvh-48px)] min-h-[calc(100dvh-48px)] w-full min-w-0 flex-row text-sm font-medium leading-normal text-slate-500 sm:h-full sm:max-h-[calc(100dvh-76px)] sm:min-h-[calc(100dvh-76px)] sm:w-auto sm:basis-2/3 ${
+      className={`relative h-full max-h-[calc(100dvh_-_var(--site-chrome-height))] min-h-[calc(100dvh_-_var(--site-chrome-height))] w-full min-w-0 flex-row text-sm font-medium leading-normal text-slate-500 sm:h-full sm:w-auto sm:basis-2/3 ${
         showSettingsOnMobile ? 'hidden sm:flex' : 'flex'
       }`}
     >
-      <div className="hidden h-full flex-1 flex-col overflow-y-scroll bg-slate-100 px-5 py-2 pt-28 text-left text-xs text-slate-400 sm:flex">
+      <div className="hidden h-full max-h-[calc(100dvh_-_var(--site-chrome-height))] min-h-[calc(100dvh_-_var(--site-chrome-height))] flex-1 flex-col overflow-y-scroll bg-slate-100 px-5 py-2 pt-28 text-left text-xs text-slate-400 sm:flex">
         <div className="sticky top-0.5 flex flex-row justify-center uppercase text-white sm:top-0">
           <div className="select-none rounded-full px-5 py-1 text-[10px] font-bold text-slate-600">Normal</div>
         </div>
         <div className="pb-5 pt-6 text-[14px] font-medium leading-normal text-slate-600 sm:pb-32 sm:pt-1">
-          {!isSteering && defaultCompletionText.length === 0 && (
+          {!isSteering && completionPrompt.length === 0 && defaultCompletionText.length === 0 && (
             <div className="w-full pl-3 pt-3 text-left text-xl text-slate-400">
               Hey, {`I'm normal ${modelId}!`}
               <div className="mt-2 text-sm text-slate-500">{`I'm the default, non-steered model.`}</div>
             </div>
           )}
           <div className="whitespace-pre-wrap break-words">
-            {defaultCompletionText
-              ? defaultCompletionLogProbs && defaultCompletionLogProbs.length > 0
-                ? makeCompletionText(defaultCompletionText, defaultCompletionLogProbs)
-                : defaultCompletionText
-              : isSteering
-                ? typedInText
-                : defaultCompletionText}
+            {completionPrompt}
+            {defaultCompletionLogProbs && defaultCompletionLogProbs.length > 0
+              ? makeCompletionText(defaultCompletionText, defaultCompletionLogProbs)
+              : defaultCompletionText}
           </div>
           {isSteering && <LoadingSquare className="px-0 py-3" />}
         </div>
       </div>
-      <div className="flex h-full max-h-[calc(100dvh-48px)] min-h-[calc(100dvh-48px)] w-full flex-1 flex-col overflow-y-scroll bg-sky-100 px-3 py-2 pt-48 text-left text-xs text-slate-400 sm:max-h-[calc(100dvh-76px)] sm:min-h-[calc(100dvh-76px)] sm:px-5 sm:pt-28">
+      <div className="flex h-full max-h-[calc(100dvh_-_var(--site-chrome-height))] min-h-[calc(100dvh_-_var(--site-chrome-height))] w-full flex-1 flex-col overflow-y-scroll bg-sky-100 px-3 py-2 pt-48 text-left text-xs text-slate-400 sm:px-5 sm:pt-28">
         <div className="sticky top-0.5 flex flex-row justify-center uppercase text-sky-700 sm:top-0">
           <div className="select-none rounded-full px-5 py-1 text-[10px] font-bold">Steered</div>
         </div>
         <div className="pb-28 pt-5 text-[14px] font-medium leading-normal text-slate-600 sm:pb-32 sm:pt-1">
-          {!isSteering && steeredCompletionText.length === 0 && (
+          {!isSteering && completionPrompt.length === 0 && steeredCompletionText.length === 0 && (
             <div className="w-full pl-3 pr-3 pt-3 text-left text-xl text-sky-600">
               Hey, {`I'm steered ${modelId}!`}
               {selectedFeatures.length > 0 ? (
@@ -310,13 +308,10 @@ export default function SteerCompletion({
             </div>
           )}
           <div className="whitespace-pre-wrap break-words">
-            {steeredCompletionText
-              ? steeredCompletionLogProbs && steeredCompletionLogProbs.length > 0
-                ? makeCompletionText(steeredCompletionText, steeredCompletionLogProbs)
-                : steeredCompletionText
-              : isSteering
-                ? typedInText
-                : steeredCompletionText}
+            {completionPrompt}
+            {steeredCompletionLogProbs && steeredCompletionLogProbs.length > 0
+              ? makeCompletionText(steeredCompletionText, steeredCompletionLogProbs)
+              : steeredCompletionText}
           </div>
           {isSteering && <LoadingSquare className="px-0 py-3" />}
         </div>

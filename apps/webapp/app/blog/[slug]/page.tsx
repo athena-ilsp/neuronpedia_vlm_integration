@@ -1,4 +1,5 @@
 import { getBlogDateString, getPostBySlug, PostMetaData } from '@/app/blog/blog-util';
+import BlogNewsletterSignup from '@/app/home/blog-newsletter-signup';
 import BreadcrumbsComponent from '@/components/breadcrumbs-component';
 import { BreadcrumbLink } from '@/components/shadcn/breadcrumbs';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/card';
@@ -8,9 +9,9 @@ import Image from 'next/image';
 import BlogSidebar from '../blog-sidebar';
 
 type Props = {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 };
 
 const getPageData = async (slug: string): Promise<{ meta: PostMetaData; content: any }> => {
@@ -18,7 +19,8 @@ const getPageData = async (slug: string): Promise<{ meta: PostMetaData; content:
   return { meta, content };
 };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
+export async function generateMetadata(props: Props): Promise<Metadata> {
+  const params = await props.params;
   const { meta } = await getPageData(params.slug);
   return {
     title: { absolute: `${meta.title} | The Residual Stream` },
@@ -55,7 +57,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function Page({ params }: Props) {
+export default async function Page(props: Props) {
+  const params = await props.params;
   const { meta, content } = await getPageData(params.slug);
   return (
     <div className="flex w-full flex-col items-center justify-start">
@@ -70,6 +73,9 @@ export default async function Page({ params }: Props) {
           </BreadcrumbLink>,
         ]}
       />
+      <div className="-mb-4 mt-4 flex w-full max-w-screen-sm justify-center px-2 sm:px-0">
+        <BlogNewsletterSignup />
+      </div>
       <div className="flex w-full max-w-screen-lg flex-col items-center justify-start px-2 pt-4 text-slate-800 sm:flex-row sm:items-start sm:justify-center sm:gap-x-7 sm:px-0">
         <div className="sm:sticky sm:left-0 sm:top-[100px]">
           <BlogSidebar />

@@ -2,27 +2,21 @@
 
 const withMDX = require('@next/mdx')();
 
+// Keep in sync with GRAPH_STORAGE_PROXY_PATH in lib/utils/s3.ts.
+const GRAPH_STORAGE_PROXY_PATH = '/graph-storage';
+
 const nextConfig = {
+  outputFileTracingRoot: __dirname,
+  outputFileTracingIncludes: {
+    '/api-doc': ['./app/api/**/*.{ts,tsx}'],
+  },
   pageExtensions: ['js', 'jsx', 'mdx', 'ts', 'tsx'],
   output: 'standalone', // for docker
   reactStrictMode: false,
-  swcMinify: true,
   compress: true,
   compiler: {
     // Remove console logs only in production
     removeConsole: process.env.NODE_ENV === 'production',
-  },
-  eslint: {
-    // Warning: This allows production builds to successfully complete even if
-    // your project has ESLint errors.
-    ignoreDuringBuilds: true,
-  },
-  typescript: {
-    // !! WARN !!
-    // Dangerously allow production builds to successfully complete even if
-    // your project has type errors.
-    // !! WARN !!
-    ignoreBuildErrors: true,
   },
   images: {
     remotePatterns: [
@@ -58,6 +52,10 @@ const nextConfig = {
         source: '/assistant-axis',
         destination: '/llama3.3-70b-it/assistant-axis',
       },
+      // Graphs on an S3-compatible store (AWS_ENDPOINT_URL) are read through the webapp's origin.
+      ...(process.env.AWS_ENDPOINT_URL
+        ? [{ source: `${GRAPH_STORAGE_PROXY_PATH}/:path*`, destination: `${process.env.AWS_ENDPOINT_URL}/:path*` }]
+        : []),
     ];
   },
   async redirects() {
@@ -82,14 +80,26 @@ const nextConfig = {
         destination: '/graph',
         permanent: true,
       },
+      {
+        source: '/problems',
+        destination: '/explorer',
+        permanent: true,
+      },
+      {
+        source: '/problems/:id',
+        destination: '/explorer/:id',
+        permanent: true,
+      },
+      {
+        source: '/neural-transparency',
+        destination: '/drift-calibrator',
+        permanent: false,
+      },
     ];
   },
   // https://github.com/mjmlio/mjml/issues/2562
   // https://github.com/vercel/next.js/issues/50042
-  // runpod-sdk needs to be external because it requires its own package.json at runtime
-  experimental: {
-    serverComponentsExternalPackages: ['mjml', 'runpod-sdk'],
-  },
+  serverExternalPackages: ['mjml'],
   // https://github.com/aws-amplify/amplify-js/issues/11030
   webpack: (config, { webpack, isServer, nextRuntime }) => {
     // https://github.com/handlebars-lang/handlebars.js/issues/953
@@ -146,17 +156,6 @@ module.exports = withSentryConfig(module.exports, {
   // Upload a larger set of source maps for prettier stack traces (increases build time)
   widenClientFileUpload: true,
 
-  // Automatically annotate React components to show their full name in breadcrumbs and session replay
-  reactComponentAnnotation: {
-    enabled: true,
-  },
-
-  // Uncomment to route browser requests to Sentry through a Next.js rewrite to circumvent ad-blockers.
-  // This can increase your server load as well as your hosting bill.
-  // Note: Check that the configured route will not match with your Next.js middleware, otherwise reporting of client-
-  // side errors will fail.
-  // tunnelRoute: "/monitoring",
-
   // Hides source maps from generated client bundles
   hideSourceMaps: true,
   telemetry: false,
@@ -165,12 +164,18 @@ module.exports = withSentryConfig(module.exports, {
     deleteSourcemapsAfterUpload: true,
   },
 
-  // Automatically tree-shake Sentry logger statements to reduce bundle size
-  disableLogger: true,
+  webpack: {
+    // Automatically annotate React components to show their full name in breadcrumbs and session replay
+    reactComponentAnnotation: {
+      enabled: true,
+    },
 
-  // Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet work with App Router route handlers.)
-  // See the following for more information:
-  // https://docs.sentry.io/product/crons/
-  // https://vercel.com/docs/cron-jobs
-  automaticVercelMonitors: true,
+    // Automatically tree-shake Sentry logger statements to reduce bundle size
+    treeshake: {
+      removeDebugLogging: true,
+    },
+
+    // Enables automatic instrumentation of Vercel Cron Monitors.
+    automaticVercelMonitors: true,
+  },
 });

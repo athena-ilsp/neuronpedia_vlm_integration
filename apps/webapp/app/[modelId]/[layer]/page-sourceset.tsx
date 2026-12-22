@@ -91,7 +91,6 @@ export default function PageSourceSet({ sourceSet }: { sourceSet: SourceSetWithP
                   .filter((url) => url.length > 0)
                   .map((url, i) => (
                     <a
-                      // eslint-disable-next-line react/no-array-index-key
                       key={i}
                       href={url}
                       target="_blank"
@@ -167,7 +166,8 @@ export default function PageSourceSet({ sourceSet }: { sourceSet: SourceSetWithP
               />
             </div>
           )}
-          {sourceSet.hasDashboards && (
+          {/* Dashboards in files (R2) have no Neuron rows to browse. */}
+          {sourceSet.hasDashboards && !sourceSet.externalDashboardsUrl && (
             <div className="flex w-full flex-col gap-y-6">
               <BrowserPane
                 modelId={sourceSet.modelId}

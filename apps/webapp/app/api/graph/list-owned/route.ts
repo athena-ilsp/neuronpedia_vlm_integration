@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { RequestAuthedUser, withAuthedUser } from '@/lib/with-user';
 import { NextResponse } from 'next/server';
 
 /**
@@ -16,9 +17,14 @@ import { NextResponse } from 'next/server';
  *         description: Successfully retrieved graph list
  */
 
-export async function POST() {
+export const POST = withAuthedUser(async (request: RequestAuthedUser) => {
   try {
+    const userId = request.user.id;
+
     const graphMetadatas = await prisma.graphMetadata.findMany({
+      where: {
+        userId,
+      },
       orderBy: {
         updatedAt: 'desc',
       },
@@ -29,4 +35,4 @@ export async function POST() {
     console.error('Error fetching graph list:', error);
     return NextResponse.json({ error: 'Failed to fetch graph list' }, { status: 500 });
   }
-}
+});

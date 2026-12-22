@@ -1,9 +1,8 @@
 'use client';
 
-/* eslint-disable @typescript-eslint/no-shadow */
-
 import { STEER_FORCE_ALLOW_INSTRUCT_MODELS } from '@/lib/env';
 import { formatToGlobalModels } from '@/lib/utils/general';
+import { emptyNeuron } from '@/lib/utils/neuron-dashboards';
 import { getSourceSetNameFromSource, NEURONS_SOURCESET } from '@/lib/utils/source';
 import {
   Bookmark,
@@ -126,16 +125,16 @@ export default function GlobalProvider({
   const [globalModels, setGlobalModels] = useState<{
     [key: string]: ModelWithPartialRelations;
   }>(initialModels);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
   const [releases, setReleases] = useState<SourceReleaseWithPartialRelations[]>(initialReleases);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
   const [explanationTypes, setExplanationTypes] = useState<ExplanationType[]>(initialExplanationTypes);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
   const [explanationModels, setExplanationModels] = useState<ExplanationModelType[]>(initialExplanationModels);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
   const [explanationScoreTypes, setExplanationScoreTypes] =
     useState<ExplanationScoreType[]>(initialExplanationScoreTypes);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+
   const [explanationScoreModelTypes, setExplanationScoreModelTypes] = useState<ExplanationScoreModel[]>(
     initialExplanationScoreModelTypes,
   );
@@ -158,9 +157,18 @@ export default function GlobalProvider({
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
       })
-        .then((response) => response.json())
-        .then((n: NeuronWithPartialRelations) => {
-          setFeatureModalFeature(n);
+        .then(async (response) => {
+          // A neuron with no row 404s here. Its dashboard loads from files, so fill in empty fields.
+          const { modelId, layer, index, sourceSetName } = featureModalFeature;
+          setFeatureModalFeature(
+            response.ok
+              ? ((await response.json()) as NeuronWithPartialRelations)
+              : {
+                  ...emptyNeuron(modelId, layer, index, sourceSetName || getSourceSetNameFromSource(layer)),
+                  ...featureModalFeature,
+                  activations: [],
+                },
+          );
         })
         .catch((error) => {
           console.error(`error submitting getting rest of neuron: ${error}`);
@@ -247,7 +255,6 @@ export default function GlobalProvider({
     Object.keys(globalModels).filter((modelId) => getInferenceEnabledForModel(modelId));
 
   const getFirstInferenceEnabledModel = () => {
-    // eslint-disable-next-line no-restricted-syntax
     for (const modelId in globalModels) {
       if (getInferenceEnabledForModel(modelId)) {
         return modelId;
@@ -281,7 +288,7 @@ export default function GlobalProvider({
         }
         return 1;
       });
-      return ss.filter((s) => !publicOnly || s.visibility === Visibility.PUBLIC || s.visibility === Visibility.UNLISTED) || [];
+      return ss.filter((s) => !publicOnly || s.visibility === Visibility.PUBLIC) || [];
     }
     return [];
   };
@@ -375,7 +382,7 @@ export default function GlobalProvider({
 
   const getHasGraphsSourceSetsForModelId = (modelId: string) => {
     const ss = getSourceSetsForModelId(modelId);
-    return ss.filter((s) => s.hasGraphs || modelId.startsWith('gemma-3'));
+    return ss.filter((s) => s.hasGraphs);
   };
 
   const isGraphEnabledForSourceSet = (modelId: string, sourceSet: string) => {

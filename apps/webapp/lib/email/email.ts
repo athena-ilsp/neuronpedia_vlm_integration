@@ -182,16 +182,10 @@ export const sendLoginEmail = async (emailAddress: string, signInURL: string) =>
           </td>
         </tr>
         <tr>
-          <td align="center" style="padding: 8px 40px 16px 40px;">
-            <table border="0" cellspacing="0" cellpadding="0">
-              <tr>
-                <td align="center" style="border-radius: 5px;">
-                  <a href="${signInURL}" target="_blank" style="font-size: 14px; font-family: Helvetica, Arial, sans-serif; color: ${buttonColor}; text-decoration: none; display: inline-block; font-weight: normal;">
-                    ${signInURL}
-                  </a>
-                </td>
-              </tr>
-            </table>
+          <td align="center" style="padding: 8px 40px 16px 40px; word-break: break-all; overflow-wrap: break-word;">
+            <a href="${signInURL}" target="_blank" style="font-size: 14px; font-family: Helvetica, Arial, sans-serif; color: ${buttonColor}; text-decoration: none; font-weight: normal; word-break: break-all; overflow-wrap: break-word;">
+              ${signInURL}
+            </a>
           </td>
         </tr>
         <tr>
@@ -203,6 +197,31 @@ export const sendLoginEmail = async (emailAddress: string, signInURL: string) =>
     </body>`;
 
   await sendEmail(emailAddress, undefined, subject, html);
+};
+
+export const sendProblemNodeLogNotificationEmail = async (args: {
+  actorName: string;
+  action: string;
+  details: string | null;
+  problemNodeId: number;
+}) => {
+  const nodeUrl = `${NEXT_PUBLIC_URL}/explorer/${args.problemNodeId}`;
+  const subject = `[Explorer] ${args.actorName} ${args.action} (node ${args.problemNodeId})`;
+  const html = `<body style="font-family: Helvetica, Arial, sans-serif; color: #222;">
+    <p>An edit was made to the Interpretability Explorer graph.</p>
+    <table cellpadding="4" cellspacing="0" style="border-collapse: collapse;">
+      <tr><td><strong>User:</strong></td><td>${args.actorName}</td></tr>
+      <tr><td><strong>Action:</strong></td><td>${args.action}</td></tr>
+      <tr><td><strong>Details:</strong></td><td>${args.details ?? ''}</td></tr>
+      <tr><td><strong>Node:</strong></td><td><a href="${nodeUrl}">${nodeUrl}</a></td></tr>
+    </table>
+  </body>`;
+
+  try {
+    await sendEmail(CONTACT_EMAIL_ADDRESS, undefined, subject, html);
+  } catch (error) {
+    console.error('Failed to send ProblemNodeLog notification email', error);
+  }
 };
 
 export const sendWelcomeEmail = async (emailAddress: string, unsubscribeCode: string) => {
@@ -218,7 +237,7 @@ export const sendWelcomeEmail = async (emailAddress: string, unsubscribeCode: st
     );
   }
   const mjml = await fs.readFile(`${templatesDirectory}/${EmailTemplates.welcome.mjmlFile}`, 'utf8');
-  // eslint-disable-next-line
+
   const templatedHtml = await mjml2html(mjml);
   const compiled = _.template(templatedHtml.html);
   const html = compiled({

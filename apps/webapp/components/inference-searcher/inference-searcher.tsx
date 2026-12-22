@@ -2,6 +2,7 @@
 
 import ModelSelector from '@/components/feature-selector/model-selector';
 import SourceSetSelector from '@/components/feature-selector/sourceset-selector';
+import LayerGridSelector from '@/components/layer-grid-selector';
 import PanelLoader from '@/components/panel-loader';
 import { useGlobalContext } from '@/components/provider/global-provider';
 import {
@@ -10,24 +11,21 @@ import {
 } from '@/components/provider/inference-activation-all-provider';
 import { Button } from '@/components/shadcn/button';
 import { DEFAULT_MODELID, DEFAULT_SOURCESET } from '@/lib/env';
-import { BOS_TOKENS, replaceHtmlAnomalies } from '@/lib/utils/activations';
-import {
-  getAdditionalInfoFromSource,
-  getFirstSourceSetForModel,
-  getLayerNumAsStringFromSource,
-} from '@/lib/utils/source';
+import { replaceHtmlAnomalies } from '@/lib/utils/activations';
+import { collapseImageTokens, IMAGE_TOKEN_LABEL } from '@/lib/utils/image-prompt';
+import { getFirstSourceSetForModel } from '@/lib/utils/source';
 import { SourceSetWithPartialRelations } from '@/prisma/generated/zod';
+import { useRouter } from '@bprogress/next';
 import { Visibility } from '@prisma/client';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import * as Select from '@radix-ui/react-select';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
 import { Form, Formik, FormikProps } from 'formik';
-import { Check, ChevronDownIcon, HelpCircle, ImagePlus, Search, X } from 'lucide-react';
-import { useRouter } from 'next-nprogress-bar';
+import { HelpCircle, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactTextareaAutosize from 'react-textarea-autosize';
 import ExamplesButtons from './examples-buttons';
-import ResultItem, { ImagePatchGrid } from './result-item';
+import ImageInput, { useImageInputSupported } from './image-input';
+import ImagePatchGrid from './image-patch-grid';
+import ResultItem from './result-item';
 
 const MAX_SEARCH_QUERY_LENGTH_CHARS = 800;
 
@@ -62,8 +60,7 @@ export default function InferenceSearcher({
     searchSortIndexes,
     setSearchResults,
     searchResults,
-    setSearchCounts,
-    searchImageBase64,
+    searchImage,
   } = useInferenceActivationAllContext();
   const { getSourcesForSourceSet, getDefaultModel, globalModels } = useGlobalContext();
   const [sortIndexes, setSortIndexes] = useState<number[]>(initialSortIndexes || []);
@@ -75,51 +72,11 @@ export default function InferenceSearcher({
   const [availableLayers, setAvailableLayers] = useState<string[]>([]);
   const [showDashboards, setShowDashboards] = useState(true);
   const [needsReloadSearch, setNeedsReloadSearch] = useState(false);
-  // VLM change: image state for VLM models
-  const [imageBase64, setImageBase64] = useState<string | undefined>(undefined);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | undefined>(undefined);
-  // VLM change: top-k features per token (keep only top K activated features, zero the rest)
-  const [topK, setTopK] = useState<number>(50);
-  const [topKInput, setTopKInput] = useState<string>('50');
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  // VLM change: Gemma image sequence constants — 1 boi + 256 patches + 1 eoi = 258 image tokens
-  const VLM_IMAGE_SEQ_LENGTH = 256;
-  const VLM_MODELS_PREFIX = ['gemma-3-'];
-  const isVlmModel = VLM_MODELS_PREFIX.some((prefix) => modelId.startsWith(prefix));
-
-  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const result = ev.target?.result as string;
-      setImagePreviewUrl(result);
-      setImageBase64(result.split(',')[1]);
-      setNeedsReloadSearch(true);
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function clearImage() {
-    setImageBase64(undefined);
-    setImagePreviewUrl(undefined);
-    if (imageInputRef.current) imageInputRef.current.value = '';
-    setNeedsReloadSearch(true);
-  }
-
-  // VLM change: given a token index and the tokens array, return a display label.
-  // Image patch tokens (<image_soft_token>) are labeled "Image_patch_N".
-  // <start_of_image> and <end_of_image> get their own labels.
-  function getTokenDisplayLabel(token: string, index: number): string {
-    if (token === '<image_soft_token>') {
-      // find the first image soft token index to compute patch number
-      const firstPatchIdx = tokens.findIndex((t) => t === '<image_soft_token>');
-      return `Image_patch_${index - firstPatchIdx + 1}`;
-    }
-    if (token === '<start_of_image>') return '<start_of_image>';
-    if (token === '<end_of_image>') return '<end_of_image>';
-    return replaceHtmlAnomalies(token);
-  }
+  // Image prompts, for models whose inference host takes them. Shown only when it does.
+  const imageInputSupported = useImageInputSupported(modelId);
+  const [image, setImage] = useState<string | undefined>(undefined);
+  const [ignoreChatTemplateTokens, setIgnoreChatTemplateTokens] = useState(true);
+  const activeImage = imageInputSupported ? image : undefined;
   const formRef = useRef<
     FormikProps<{
       searchQuery: string;
@@ -127,7 +84,6 @@ export default function InferenceSearcher({
   >(null);
   const router = useRouter();
   const loadResultsInNewPage = q === undefined;
-  // const [showTable, setShowTable] = useState(false);
 
   function makeUrl(query: string) {
     return `/${modelId}/?sourceSet=${sourceSet}&selectedLayers=${JSON.stringify(
@@ -139,14 +95,13 @@ export default function InferenceSearcher({
     setSourceSet(newSourceSet);
     setAvailableLayers(getSourcesForSourceSet(modelId, newSourceSet, false, true, false));
     setSelectedLayers([]);
-    setSearchCounts([]);
   };
 
   const modelIdChanged = (newModelId: string) => {
     setModelId(newModelId);
     const newSourceSet = getFirstSourceSetForModel(
       globalModels[newModelId],
-      Visibility.UNLISTED,
+      Visibility.PUBLIC,
       true,
       false,
     ) as SourceSetWithPartialRelations;
@@ -158,14 +113,13 @@ export default function InferenceSearcher({
       setAvailableLayers([]);
     }
     setSelectedLayers([]);
-    setSearchCounts([]);
   };
 
   useEffect(() => {
     if (exploreState === InferenceActivationAllState.LOADED) {
       setNeedsReloadSearch(true);
     }
-  }, [selectedLayers, sortIndexes, ignoreBos]);
+  }, [selectedLayers, sortIndexes, ignoreBos, image, ignoreChatTemplateTokens]);
 
   function searchClicked() {
     const values = formRef.current?.values;
@@ -180,34 +134,48 @@ export default function InferenceSearcher({
       alert('Please select at least one layer to search.');
       return;
     }
-    // VLM change: allow image-only search (no text required when image is provided)
-    if (values.searchQuery.trim().length === 0 && !imageBase64) {
+    if (values.searchQuery.trim().length === 0 && !activeImage) {
       alert('Please enter a search query.');
       return;
     }
-    // VLM change: when an image is provided, always run inline (image can't be encoded in URL)
-    if (loadResultsInNewPage && !imageBase64) {
+    // An image cannot travel in a URL, so an image search always runs in place.
+    if (loadResultsInNewPage && !activeImage) {
       router.push(makeUrl(values.searchQuery));
       return;
     }
     setSearchResults([]);
     setTokens([]);
-    // VLM change: if image-only (no text), send empty string — inference server will prepend BOS + image
-    const queryText = values.searchQuery.trim().length === 0 ? '' : values.searchQuery;
-    submitSearchAll(modelId, queryText, selectedLayers, sourceSet, ignoreBos, sortIndexes, imageBase64, isVlmModel ? topK : undefined); // VLM change: pass image + threshold
+    submitSearchAll(
+      modelId,
+      values.searchQuery,
+      selectedLayers,
+      sourceSet,
+      ignoreBos,
+      sortIndexes,
+      activeImage ? { imageBase64: activeImage, ignoreChatTemplateTokens } : undefined,
+    );
   }
 
-  // load query if we have one (skip empty q — image-only searches don't use URL)
+  // Token chips: with an image, its patch tokens collapse into one chip that selects them all.
+  const imagePositions = searchImage?.info.tokenPositions ?? [];
+  const chips = collapseImageTokens(tokens, [], imagePositions);
+  const allImageSelected = imagePositions.length > 0 && imagePositions.every((p) => sortIndexes.includes(p));
+  function toggleSortIndexes(indexes: number[], on: boolean) {
+    const without = sortIndexes.filter((i) => !indexes.includes(i));
+    setSortIndexes((on ? [...without, ...indexes] : without).toSorted((a, b) => a - b));
+  }
+
+  // load query if we have one
   useEffect(() => {
-    if (q !== undefined && q !== '') {
-      submitSearchAll(modelId, q, selectedLayers, sourceSet, ignoreBos, sortIndexes, imageBase64, isVlmModel ? topK : undefined); // VLM change
+    if (q !== undefined) {
+      submitSearchAll(modelId, q, selectedLayers, sourceSet, ignoreBos, sortIndexes);
       formRef.current?.setFieldValue('searchQuery', q);
     }
   }, [q]);
 
   // update the URL with query param for the search
   useEffect(() => {
-    if (exploreState === InferenceActivationAllState.LOADED && formRef.current) {
+    if (exploreState === InferenceActivationAllState.LOADED && formRef.current && !searchImage) {
       window.history.pushState({}, '', makeUrl(formRef.current.values.searchQuery));
       setAvailableLayers(getSourcesForSourceSet(modelId, sourceSet, false, true, false));
     } else {
@@ -255,71 +223,11 @@ export default function InferenceSearcher({
               />
             )}
             <div className="flex flex-col">
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger className="flex h-10 max-h-[40px] min-h-[40px] w-full flex-1 flex-row items-center justify-center gap-x-1 whitespace-pre rounded border border-slate-300 bg-white px-2 font-mono text-[10px] font-medium leading-tight text-sky-700 hover:bg-slate-50 sm:pl-4 sm:pr-2 sm:text-xs">
-                  {selectedLayers
-                    ? selectedLayers?.length === 0
-                      ? 'All Layers'
-                      : `Layer${selectedLayers.length > 1 ? 's ' : ' '}${selectedLayers
-                          .map(
-                            (l) =>
-                              getLayerNumAsStringFromSource(l) +
-                              (getAdditionalInfoFromSource(l).length > 0 ? ` ${getAdditionalInfoFromSource(l)}` : ''),
-                          )
-                          .join(', ')}`
-                    : 'No Layers Selected'}
-                  <Select.Icon>
-                    <ChevronDownIcon className="-mr-1 ml-0 w-4 leading-none" />
-                  </Select.Icon>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    className="z-30 max-h-[305px] cursor-pointer overflow-scroll rounded-md border border-slate-300 bg-white text-[10px] font-medium text-sky-700 shadow"
-                    sideOffset={5}
-                  >
-                    <DropdownMenu.CheckboxItem
-                      className="flex h-8 min-w-[100px] flex-row items-center overflow-hidden border-b px-3 font-mono text-xs hover:bg-slate-100 focus:outline-none"
-                      checked={selectedLayers?.length === 0}
-                      onSelect={(e) => {
-                        e.preventDefault();
-                        setSelectedLayers([]);
-                      }}
-                    >
-                      <div className="w-7">
-                        <DropdownMenu.ItemIndicator>
-                          <Check className="h-4 w-4" />
-                        </DropdownMenu.ItemIndicator>
-                      </div>
-                      <div className="flex items-center justify-center leading-none">All Layers</div>
-                    </DropdownMenu.CheckboxItem>
-                    {availableLayers.map((layer) => (
-                      <DropdownMenu.CheckboxItem
-                        key={layer}
-                        className="flex h-8 flex-row items-center overflow-hidden border-b px-3 font-mono text-xs hover:bg-slate-100 focus:outline-none"
-                        checked={selectedLayers?.indexOf(layer) !== -1}
-                        onSelect={(e) => {
-                          e.preventDefault();
-                          if (selectedLayers?.indexOf(layer) === -1) {
-                            setSelectedLayers([...selectedLayers, layer].toSorted());
-                          } else {
-                            setSelectedLayers(selectedLayers?.filter((layerToCheck) => layerToCheck !== layer));
-                          }
-                        }}
-                      >
-                        <div className="w-7">
-                          <DropdownMenu.ItemIndicator>
-                            <Check className="h-4 w-4" />
-                          </DropdownMenu.ItemIndicator>
-                        </div>
-                        <div className="flex items-center justify-center uppercase leading-none">
-                          {getLayerNumAsStringFromSource(layer)}
-                          {getAdditionalInfoFromSource(layer).length > 0 && ` ${getAdditionalInfoFromSource(layer)}`}
-                        </div>
-                      </DropdownMenu.CheckboxItem>
-                    ))}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+              <LayerGridSelector
+                layers={availableLayers}
+                selectedLayers={selectedLayers ?? []}
+                onChange={setSelectedLayers}
+              />
             </div>
           </div>
         </div>
@@ -335,108 +243,56 @@ export default function InferenceSearcher({
               <Form
                 className={`flex w-full gap-x-1.5 gap-y-1.5 sm:max-w-screen-lg sm:flex-row ${exploreState === InferenceActivationAllState.LOADED ? 'flex-row' : 'flex-col'}`}
               >
-                <div className="mt-0 flex flex-1 flex-col gap-y-1.5">
-                  <div className="flex flex-1 flex-row gap-x-2">
-                    <ReactTextareaAutosize
-                      name="searchQuery"
+                <div className="mt-0 flex flex-1 flex-row gap-x-2">
+                  {imageInputSupported && (
+                    <ImageInput
+                      image={image}
                       disabled={exploreState === InferenceActivationAllState.RUNNING}
-                      value={values.searchQuery}
-                      minRows={2}
-                      onChange={(e) => {
-                        setNeedsReloadSearch(true);
+                      onChange={(newImage) => {
+                        setImage(newImage);
                         if (sortIndexes.length > 0) {
                           setSortIndexes([]);
                         }
-                        setFieldValue('searchQuery', e.target.value);
                       }}
-                      required
-                      placeholder={`Enter any text or sentence to search (e.g, 'I like cats!')`}
-                      className="mt-0 min-w-[10px] flex-1 resize-none rounded-md border border-slate-200 px-3 py-2 text-left font-mono text-xs font-medium text-slate-800 placeholder-slate-400 shadow-sm transition-all focus:border-sky-700 focus:outline-none focus:ring-0 disabled:bg-slate-200 sm:text-[13px]"
                     />
-                    <Button
-                      variant="default"
-                      type="submit"
-                      disabled={
-                        // VLM change: allow search with image alone (no text required)
-                        (values.searchQuery.length === 0 && !imageBase64) ||
-                        exploreState === InferenceActivationAllState.RUNNING ||
-                        (exploreState === InferenceActivationAllState.LOADED && !needsReloadSearch)
-                      }
-                      onClick={(e) => {
-                        e.preventDefault();
-                        submitForm();
-                      }}
-                      className="group flex h-full min-w-[48px] flex-col items-center justify-center gap-y-1 overflow-hidden font-bold uppercase transition-all sm:min-w-[54px] sm:max-w-[70px] sm:text-xs"
-                    >
-                      <Search className="h-5 w-5" />
-                      <div className="block text-[9px] font-medium uppercase leading-none sm:w-24 sm:px-2">SEARCH</div>
-                    </Button>
-                  </div>
-                  {/* VLM change: image upload + threshold row, only shown for VLM models */}
-                  {isVlmModel && (
-                    <div className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1.5">
-                      <div className="flex flex-row items-center gap-x-2">
-                        <input
-                          ref={imageInputRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={handleImageUpload}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => imageInputRef.current?.click()}
-                          className="flex flex-row items-center gap-x-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                        >
-                          <ImagePlus className="h-3.5 w-3.5" />
-                          {imageBase64 ? 'Change Image' : 'Add Image'}
-                        </button>
-                        {imagePreviewUrl && (
-                          <div className="flex flex-row items-center gap-x-1.5">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={imagePreviewUrl} alt="uploaded" className="h-8 w-8 rounded object-cover" />
-                            <button
-                              type="button"
-                              onClick={clearImage}
-                              className="flex items-center justify-center rounded-full bg-slate-200 p-0.5 hover:bg-slate-300"
-                            >
-                              <X className="h-3 w-3 text-slate-600" />
-                            </button>
-                            <span className="text-[10px] text-slate-500">
-                              Image will be decomposed into {VLM_IMAGE_SEQ_LENGTH} patch tokens
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                      {/* VLM change: top-k features per token */}
-                      <div className="flex flex-row items-center gap-x-1.5">
-                        <label className="text-[11px] font-medium text-slate-500" htmlFor="top-k">
-                          Top-K:
-                        </label>
-                        <input
-                          id="top-k"
-                          type="number"
-                          min="1"
-                          max="10000"
-                          step="1"
-                          value={topKInput}
-                          onChange={(e) => {
-                            setTopKInput(e.target.value);
-                            const val = parseInt(e.target.value, 10);
-                            if (!isNaN(val) && val >= 1) {
-                              setTopK(val);
-                              setNeedsReloadSearch(true);
-                            }
-                          }}
-                          className="w-16 rounded border border-slate-300 bg-white px-1.5 py-1 text-center font-mono text-[11px] text-slate-700 focus:border-sky-500 focus:outline-none"
-                          placeholder="50"
-                        />
-                        <span className="text-[10px] text-slate-400">
-                          (keep only top K features per token)
-                        </span>
-                      </div>
-                    </div>
                   )}
+                  <ReactTextareaAutosize
+                    name="searchQuery"
+                    disabled={exploreState === InferenceActivationAllState.RUNNING}
+                    value={values.searchQuery}
+                    minRows={2}
+                    onChange={(e) => {
+                      setNeedsReloadSearch(true);
+                      if (sortIndexes.length > 0) {
+                        setSortIndexes([]);
+                      }
+                      setFieldValue('searchQuery', e.target.value);
+                    }}
+                    required={!activeImage}
+                    placeholder={
+                      activeImage
+                        ? 'Optional: add text to go with the image'
+                        : `Enter any text or sentence to search (e.g, 'I like cats!')`
+                    }
+                    className="mt-0 min-w-[10px] flex-1 resize-none rounded-md border border-slate-200 px-3 py-2 text-left font-mono text-xs font-medium text-slate-800 placeholder-slate-400 shadow-sm transition-all focus:border-sky-700 focus:outline-none focus:ring-0 disabled:bg-slate-200 sm:text-[13px]"
+                  />
+                  <Button
+                    variant="default"
+                    type="submit"
+                    disabled={
+                      (values.searchQuery.length === 0 && !activeImage) ||
+                      exploreState === InferenceActivationAllState.RUNNING ||
+                      (exploreState === InferenceActivationAllState.LOADED && !needsReloadSearch)
+                    }
+                    onClick={(e) => {
+                      e.preventDefault();
+                      submitForm();
+                    }}
+                    className="group flex h-full min-w-[48px] flex-col items-center justify-center gap-y-1 overflow-hidden font-bold uppercase transition-all sm:min-w-[54px] sm:max-w-[70px] sm:text-xs"
+                  >
+                    <Search className="h-5 w-5" />
+                    <div className="block text-[9px] font-medium uppercase leading-none sm:w-24 sm:px-2">SEARCH</div>
+                  </Button>
                 </div>
               </Form>
             )}
@@ -446,12 +302,7 @@ export default function InferenceSearcher({
 
       {exploreState === InferenceActivationAllState.DEFAULT && (
         <div className="mt-4 flex w-full max-w-screen-lg flex-col px-0 sm:mt-4">
-          {showExamples && (
-            <ExamplesButtons
-              // eslint-disable-next-line
-              makeUrl={makeUrl}
-            />
-          )}
+          {showExamples && <ExamplesButtons makeUrl={makeUrl} />}
         </div>
       )}
       {exploreState === InferenceActivationAllState.RUNNING && (
@@ -554,6 +405,36 @@ export default function InferenceSearcher({
                   Ignore BOS Results
                 </ToggleGroup.Item>
               </ToggleGroup.Root>
+              {activeImage && (
+                <ToggleGroup.Root
+                  className="inline-flex flex-1 overflow-hidden rounded border border-slate-300 bg-slate-300 px-0 py-0 sm:rounded"
+                  type="single"
+                  value={ignoreChatTemplateTokens ? 'ignore' : 'show'}
+                  onValueChange={(value) => {
+                    if (value) {
+                      setIgnoreChatTemplateTokens(value === 'ignore');
+                    }
+                  }}
+                  aria-label="Rank on the image and text only, ignoring the chat template's tokens"
+                >
+                  <ToggleGroup.Item
+                    key="show"
+                    className="flex-auto items-center rounded-l px-1 py-1 text-[10px] font-medium text-slate-500 transition-all hover:bg-slate-100 data-[state=on]:bg-white data-[state=on]:text-slate-600 sm:px-4 sm:text-[11px]"
+                    value="show"
+                    aria-label="show"
+                  >
+                    Show Template Tokens
+                  </ToggleGroup.Item>
+                  <ToggleGroup.Item
+                    key="ignore"
+                    className="flex-auto items-center rounded-r px-1 py-1 text-[10px] font-medium text-slate-500 transition-all hover:bg-slate-100 data-[state=on]:bg-white data-[state=on]:text-slate-600 sm:px-4 sm:text-[11px]"
+                    value="ignore"
+                    aria-label="ignore"
+                  >
+                    Ignore Template Tokens
+                  </ToggleGroup.Item>
+                </ToggleGroup.Root>
+              )}
             </div>
             <div className="sticky left-0.5 top-0 mb-1 mt-2 hidden w-full text-left font-sans text-[11px] font-medium text-slate-400 sm:block">
               Select tokens below to sort results by highest activations for those tokens.
@@ -578,65 +459,47 @@ export default function InferenceSearcher({
                   ALL TOKENS
                 </button>
 
-                {tokens.map((token, index) => (
-                  <div key={index} className="px-[1px] text-center leading-none">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (sortIndexes.indexOf(index) !== -1) {
-                          // has it, remove it
-                          setSortIndexes(sortIndexes.filter((sortIndex) => sortIndex !== index).toSorted());
-                        } else {
-                          // doesnt have it, add it
-                          setSortIndexes([...sortIndexes, index].toSorted());
-                        }
-                      }}
-                      className={`flex-1 cursor-pointer whitespace-pre rounded border px-[2px] py-0.5 font-mono text-[12px] font-medium leading-none hover:border-emerald-600 ${
-                        sortIndexes.indexOf(index) !== -1
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : token === '<image_soft_token>'
-                            ? 'border-sky-300 bg-sky-50 text-sky-700'
+                {chips.tokens.map((token, chipIndex) => {
+                  const isImageChip = chipIndex === chips.imageIndex;
+                  const indexes = isImageChip ? imagePositions : [chips.originalIndex[chipIndex]];
+                  const isSelected = isImageChip ? allImageSelected : sortIndexes.includes(indexes[0]);
+                  return (
+                    <div key={chips.originalIndex[chipIndex]} className="px-[1px] text-center leading-none">
+                      <button
+                        type="button"
+                        title={isImageChip ? `All ${imagePositions.length} image patches` : undefined}
+                        onClick={() => toggleSortIndexes(indexes, !isSelected)}
+                        className={`flex-1 cursor-pointer whitespace-pre rounded border px-[2px] py-0.5 font-mono text-[12px] font-medium leading-none hover:border-emerald-600 ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
                             : 'border-slate-300 text-slate-600'
-                      }`}
-                    >
-                      {/* VLM change: label image patch tokens as Image_patch_N */}
-                      {getTokenDisplayLabel(token, index)}
-                    </button>
-                  </div>
-                ))}
+                        }`}
+                      >
+                        {isImageChip ? IMAGE_TOKEN_LABEL : replaceHtmlAnomalies(token)}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-          </div>
-
-          {/* VLM change: unified image patch selector — click patches to sort by them */}
-          {searchImageBase64 && isVlmModel && (() => {
-            const firstPatchIdx = tokens.findIndex((t) => t === '<image_soft_token>');
-            if (firstPatchIdx === -1) return null;
-            const patchCount = tokens.filter((t) => t === '<image_soft_token>').length;
-            const emptyPatchValues = Array(patchCount).fill(0);
-            return (
-              <div className="mb-4 mt-2 w-full max-w-screen-lg">
-                <div className="mb-1 text-[11px] font-medium uppercase text-slate-500">
-                  Image decomposed into {VLM_IMAGE_SEQ_LENGTH} patch tokens (click a patch to sort by it)
-                </div>
+            {searchImage && (
+              <div className="mt-2 flex flex-row items-start gap-x-3">
                 <ImagePatchGrid
-                  patchValues={emptyPatchValues}
-                  maxValue={0}
-                  imageBase64={searchImageBase64}
-                  selectedPatchIndexes={sortIndexes}
-                  firstPatchTokenIndex={firstPatchIdx}
-                  onPatchClick={(tokenIdx) => {
-                    if (sortIndexes.includes(tokenIdx)) {
-                      setSortIndexes(sortIndexes.filter((s) => s !== tokenIdx).toSorted());
-                    } else {
-                      setSortIndexes([...sortIndexes, tokenIdx].toSorted());
-                    }
-                  }}
+                  imageSrc={searchImage.imageBase64}
+                  rows={searchImage.info.gridRows}
+                  cols={searchImage.info.gridCols}
+                  positions={imagePositions}
+                  selected={sortIndexes}
+                  onTogglePatch={(tokenIndex) => toggleSortIndexes([tokenIndex], !sortIndexes.includes(tokenIndex))}
+                  sizePx={360}
                 />
+                <div className="max-w-xs text-left font-sans text-[11px] font-medium leading-snug text-slate-400">
+                  Click patches to sort results by their activations on those parts of the image, or the{' '}
+                  {IMAGE_TOKEN_LABEL} chip above for the whole image.
+                </div>
               </div>
-            );
-          })()}
-
+            )}
+          </div>
           <div className="mx-auto flex w-full flex-col items-center overscroll-contain bg-white">
             {exploreState === InferenceActivationAllState.LOADED && needsReloadSearch && (
               <div className="flex w-full flex-row items-center justify-center gap-x-3 bg-slate-200 py-2 text-[13px] text-slate-600">
@@ -654,15 +517,9 @@ export default function InferenceSearcher({
             )}
             {searchResults
               .filter((result) => {
+                // BOS filtering is applied by /api/search-all (it's sent the
+                // `ignoreBos` flag), so only density is filtered here.
                 if (hideDense && result.neuron && result.neuron?.frac_nonzero > 0.01) {
-                  return false;
-                }
-                if (
-                  ignoreBos &&
-                  result.neuron &&
-                  result.neuron.pos_str.length > 0 &&
-                  BOS_TOKENS.indexOf(result.neuron.pos_str[0]) !== -1
-                ) {
                   return false;
                 }
                 return true;
@@ -671,20 +528,13 @@ export default function InferenceSearcher({
                 const topExplanation = result.neuron?.explanations ? result.neuron?.explanations[0] : undefined;
                 return (
                   <ResultItem
-                    key={result.index}
+                    key={`${result.layer}:${result.index}`}
                     result={result}
                     tokens={tokens}
                     topExplanation={topExplanation}
                     searchSortIndexes={searchSortIndexes}
                     showDashboards={showDashboards}
-                    searchImageBase64={searchImageBase64 || undefined}
-                    onPatchClick={(tokenIdx) => {
-                      if (sortIndexes.includes(tokenIdx)) {
-                        setSortIndexes(sortIndexes.filter((s) => s !== tokenIdx).toSorted());
-                      } else {
-                        setSortIndexes([...sortIndexes, tokenIdx].toSorted());
-                      }
-                    }}
+                    searchImage={searchImage}
                   />
                 );
               })}
@@ -694,166 +544,3 @@ export default function InferenceSearcher({
     </div>
   );
 }
-
-// TODO: Old Table counts code that shows how many activations per token per layer
-
-// TODO: this is for table counts, which we may bring back later
-// function makeUrlWithReplacedSelectedLayerAndIndex(query: string, layer: number, index: number) {
-//   const layerString = sourceSet === NEURONS_SOURCESET ? layer.toString() : `${layer.toString()}-${sourceSet}`;
-//   return `/${modelId}/?sourceSet=${sourceSet}&selectedLayers=${JSON.stringify([
-//     layerString,
-//   ])}&sortIndexes=${JSON.stringify([index])}&ignoreBos=${ignoreBos}&q=${query}`;
-// }
-
-/*
-<ToggleGroup.Root
-  className="inline-flex flex-1 overflow-hidden rounded border border-slate-300 bg-slate-300 px-0 py-0 sm:rounded"
-  type="single"
-  defaultValue={showTable ? "show" : "hide"}
-  value={showTable ? "show" : "hide"}
-  onValueChange={(value) => {
-    setShowTable(value === "show");
-  }}
-  aria-label="Show the table with numbers of how many features were activated"
->
-  <ToggleGroup.Item
-    key={"show"}
-    className="flex-auto items-center rounded-l px-1 py-1 text-[10px] font-medium text-slate-500  transition-all hover:bg-slate-100 data-[state=on]:bg-white data-[state=on]:text-slate-600 sm:px-4  sm:text-[11px]"
-    value={"show"}
-    aria-label={"show"}
-  >
-    Show Layers
-  </ToggleGroup.Item>
-  <ToggleGroup.Item
-    key={"hide"}
-    className="flex-auto items-center rounded-r px-1 py-1 text-[10px] font-medium text-slate-500 transition-all hover:bg-slate-100 data-[state=on]:bg-white data-[state=on]:text-slate-600 sm:px-4 sm:text-[11px]"
-    value={"hide"}
-    aria-label={"hide"}
-  >
-    Hide Layers
-  </ToggleGroup.Item>
-</ToggleGroup.Root>
-*/
-
-/* {showTable && (
-  <>
-    {getSourcesForSourceSet(modelId, sourceSet, false, true, false).map((layerName, i) => (
-      <tr key={i} className="text-center text-xs">
-        <td className="flex w-[90px] cursor-pointer flex-row items-center gap-x-1 px-0 pr-1 font-sans text-[11px] font-bold leading-none text-slate-500">
-          <Checkbox.Root
-            className="flex h-3.5 w-3.5 appearance-none items-center justify-center rounded bg-white shadow outline-none hover:bg-emerald-200"
-            checked={
-              selectedLayers
-                ? selectedLayers.length === 0
-                  ? true
-                  : selectedLayers?.indexOf(layerName) !== -1
-                : false
-            }
-            onCheckedChange={(e) => {
-              if (e) {
-                if (selectedLayers) {
-                  // if we end up selecting all layers, then set it to []
-                  const newSelectedLayers = [...selectedLayers, layerName];
-                  if (newSelectedLayers.length === availableLayers.length) {
-                    setSelectedLayers([]);
-                  } else {
-                    setSelectedLayers([...selectedLayers, layerName]);
-                  }
-                } else {
-                  setSelectedLayers([layerName]);
-                }
-              } else if (selectedLayers && selectedLayers.length === 0) {
-                // all selected, so filter out clicked
-                setSelectedLayers(availableLayers.filter((l) => l !== layerName));
-              } else {
-                // if unchecking it leads to all unselected, then set selectedlayers to undefined
-                const newSelectedLayers = selectedLayers?.filter((l) => l !== layerName);
-                if (newSelectedLayers?.length === 0) {
-                  setSelectedLayers(undefined);
-                } else {
-                  setSelectedLayers(newSelectedLayers);
-                }
-              }
-            }}
-            id={`layer${i}`}
-          >
-            <Checkbox.Indicator className="text-emerald-700">
-              <Check className="h-2.5 w-2.5" />
-            </Checkbox.Indicator>
-          </Checkbox.Root>
-          <label
-            className="cursor-pointer select-none whitespace-nowrap text-[9px] font-medium uppercase leading-none"
-            htmlFor={`layer${i}`}
-          >
-            Layer {getLayerNumAsStringFromSource(layerName)}
-          </label>
-        </td>
-        {searchCounts &&
-          searchCounts.length > i &&
-          // searchCounts[i].length > tokens.length &&
-          tokens.map((token, tokenIndex) => {
-            let maxResult = 0;
-            searchCounts.forEach((c) => {
-              c.forEach((cc) => {
-                if (cc > maxResult) {
-                  maxResult = cc;
-                }
-              });
-            });
-            const resultsForCell = searchCounts[i][tokenIndex];
-            return (
-              <td key={tokenIndex} className="px-[1px]">
-                <Link
-                  // target="_blank"
-                  rel="noreferrer"
-                  href={makeUrlWithReplacedSelectedLayerAndIndex(
-                    encodeURIComponent(formRef.current?.values.searchQuery || ''),
-                    i,
-                    tokenIndex,
-                  )}
-                  className={`rounded ${
-                    resultsForCell === 0
-                      ? 'bg-slate-100 text-slate-300'
-                      : resultsForCell < 3
-                      ? 'bg-emerald-100 text-slate-600 hover:bg-emerald-200'
-                      : 'bg-emerald-300 text-slate-700 hover:bg-emerald-400'
-                  } px-[3px] font-bold hover:scale-125`}
-                  style={{
-                    backgroundColor: `rgba(52,211,153, ${resultsForCell / maxResult})`,
-                  }}
-                >
-                  {resultsForCell}
-                </Link>
-              </td>
-            );
-          })}
-      </tr>
-    ))}
-    <tr>
-      <td className=" flex cursor-pointer flex-row items-center gap-x-1 px-0 pr-1 font-sans text-[11px] font-bold leading-none text-slate-500">
-        <Checkbox.Root
-          className="flex h-3.5 w-3.5 appearance-none items-center justify-center rounded bg-white shadow outline-none hover:bg-emerald-200"
-          checked={selectedLayers?.length === 0 || selectedLayers?.length === availableLayers.length}
-          onCheckedChange={(e) => {
-            if (e) {
-              setSelectedLayers([]);
-            } else {
-              setSelectedLayers(undefined);
-            }
-          }}
-          id="layerAll"
-        >
-          <Checkbox.Indicator className="text-emerald-700">
-            <Check className="h-2.5 w-2.5" />
-          </Checkbox.Indicator>
-        </Checkbox.Root>
-        <label
-          className="cursor-pointer select-none whitespace-nowrap text-[9px] font-medium uppercase leading-none"
-          htmlFor="layerAll"
-        >
-          ALL LAYERS
-        </label>
-      </td>
-    </tr>
-  </>
-)} */

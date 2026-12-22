@@ -1,5 +1,3 @@
-/* eslint-disable no-nested-ternary */
-
 import BreadcrumbsComponent from '@/components/breadcrumbs-component';
 import ModelsDropdown from '@/components/nav/models-dropdown';
 import SearchInferenceModelPane from '@/components/panes/search-inference-model-pane';
@@ -16,12 +14,9 @@ import GemmaScopeHome from './gemmascope/home';
 import PageModel from './page-model';
 import PageRelease from './page-release';
 
-export async function generateMetadata({
-  params,
-  searchParams,
-}: {
-  params: { modelId: string };
-  searchParams: {
+export async function generateMetadata(props: {
+  params: Promise<{ modelId: string }>;
+  searchParams: Promise<{
     q?: string;
     selectedLayers?: string;
     filter?: string;
@@ -29,8 +24,10 @@ export async function generateMetadata({
     sortIndexes?: string;
     sourceSet?: string;
     ignoreBos?: string;
-  };
+  }>;
 }): Promise<Metadata> {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   if (params.modelId === 'gemma-scope') {
     const title = 'Gemma Scope';
     const description = 'Exploring the Inner Workings of Gemma 2 2B';
@@ -85,12 +82,9 @@ export async function generateMetadata({
   };
 }
 
-export default async function Page({
-  params,
-  searchParams,
-}: {
-  params: { modelId: string };
-  searchParams: {
+export default async function Page(props: {
+  params: Promise<{ modelId: string }>;
+  searchParams: Promise<{
     q?: string;
     selectedLayers?: string;
     filter?: string;
@@ -98,8 +92,10 @@ export default async function Page({
     sortIndexes?: string;
     sourceSet?: string;
     ignoreBos?: string;
-  };
+  }>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const { modelId } = params;
   const model = await getModelByIdWithSourceSets(modelId, await makeAuthedUserFromSessionOrReturnNull());
 

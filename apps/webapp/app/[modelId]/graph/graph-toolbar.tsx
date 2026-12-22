@@ -10,6 +10,9 @@ import { useGlobalContext } from '@/components/provider/global-provider';
 import { useGraphModalContext } from '@/components/provider/graph-modal-provider';
 import { useGraphContext } from '@/components/provider/graph-provider';
 import { Button } from '@/components/shadcn/button';
+import { IS_LOCALHOST } from '@/lib/env';
+import { chipLabel, tokenChips } from '@/lib/utils/image-prompt';
+import { useRouter } from '@bprogress/next';
 import * as Select from '@radix-ui/react-select';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
 import {
@@ -24,7 +27,6 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
-import { useRouter } from 'next-nprogress-bar';
 import { useSearchParams } from 'next/navigation';
 import { Fragment, useState } from 'react';
 import GraphInfoModal from './graph-info-modal';
@@ -250,7 +252,7 @@ export default function GraphToolbar() {
                     e.stopPropagation();
                   }
                 }}
-                className="inline-flex h-12 w-32 max-w-32 items-center justify-between rounded border border-slate-300 bg-white px-4 py-2 pr-2 text-sm leading-none focus:outline-none focus:ring-0 sm:w-[240px] sm:max-w-[240px]"
+                className="inline-flex h-12 w-32 max-w-32 items-center justify-between rounded border border-slate-300 bg-white px-4 py-2 pr-2 text-sm leading-none focus:outline-none focus:ring-0 sm:w-[260px] sm:max-w-[260px]"
               >
                 <Select.Value>
                   <div className="flex flex-col items-start justify-start gap-y-0.5 text-left">
@@ -380,46 +382,14 @@ export default function GraphToolbar() {
                 <Select.Value asChild>
                   <div className="flex w-full flex-col items-start justify-start gap-y-[7px] overflow-y-visible">
                     <div className="text-overflow-ellipsis whitespace-nowrap text-[10px] font-normal leading-none text-slate-500">
-                      {(() => {
-                        // VLM: collapse runs of <image_soft_token> into a single chip.
-                        const IMG_PLACEHOLDER = '<image_soft_token>';
-                        type Entry = { token: string; runLength: number };
-                        const collapsed: Entry[] = [];
-                        let _i = 0;
-                        while (_i < selectedMetadataGraph.promptTokens.length) {
-                          const _t = selectedMetadataGraph.promptTokens[_i];
-                          if (_t === IMG_PLACEHOLDER) {
-                            let _n = 0;
-                            while (
-                              _i + _n < selectedMetadataGraph.promptTokens.length &&
-                              selectedMetadataGraph.promptTokens[_i + _n] === IMG_PLACEHOLDER
-                            ) {
-                              _n += 1;
-                            }
-                            collapsed.push({ token: IMG_PLACEHOLDER, runLength: _n });
-                            _i += _n;
-                          } else {
-                            collapsed.push({ token: _t, runLength: 1 });
-                            _i += 1;
-                          }
-                        }
-                        return collapsed.map((entry, i) => {
-                          const isImageRun = entry.token === IMG_PLACEHOLDER;
-                          return (
-                            <span
-                              key={`${entry.token}-${i}`}
-                              className={`mx-0.5 rounded px-[3px] py-0.5 font-mono ${
-                                isImageRun ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-700'
-                              }`}
-                              title={isImageRun ? `${entry.runLength} image patch tokens` : undefined}
-                            >
-                              {isImageRun
-                                ? `<image_tokens × ${entry.runLength}>`
-                                : entry.token.replaceAll('\n', '↵').replaceAll(' ', '\u00A0')}
-                            </span>
-                          );
-                        });
-                      })()}
+                      {tokenChips(selectedMetadataGraph.promptTokens).map((chip, i) => (
+                        <span
+                          key={`${chip.token}-${i}`}
+                          className="mx-0.5 rounded bg-slate-100 px-[3px] py-0.5 font-mono text-slate-700"
+                        >
+                          {chipLabel(chip).replaceAll('\n', '↵').replaceAll(' ', '\u00A0')}
+                        </span>
+                      ))}
                     </div>
                     <div className="flex w-full flex-row items-center justify-between">
                       <div className="flex-1 whitespace-pre text-left font-mono text-[10px] font-medium text-sky-700">
@@ -454,7 +424,7 @@ export default function GraphToolbar() {
                       [];
 
                     const myGraphs = allVisibleGraphs
-                      .filter((graph) => session.data?.user?.id === graph.userId || !graph.userId)
+                      .filter((graph) => session.data?.user?.id === graph.userId || (IS_LOCALHOST && !graph.userId))
                       .filter((graph) => graph.sourceSetName === selectedSourceSetName);
                     const featuredGraphs = allVisibleGraphs
                       .filter((graph) => graph.isFeatured && session.data?.user?.id !== graph.userId)
@@ -474,6 +444,11 @@ export default function GraphToolbar() {
                       )
                         ? selectedMetadataGraph
                         : null;
+                    // featured graphs that have a featured solution get their own section
+                    const hasFeaturedSolution = (graph: (typeof allVisibleGraphs)[0]) =>
+                      !!graph.subgraphs?.some((sg) => sg.isFeaturedSolution);
+                    const featuredGraphsWithSubgraphs = featuredGraphs.filter(hasFeaturedSolution);
+                    const featuredGraphsWithoutSubgraphs = featuredGraphs.filter((g) => !hasFeaturedSolution(g));
                     const communityGraphs = allVisibleGraphs
                       .filter((graph) => !graph.isFeatured && session.data?.user?.id !== graph.userId)
                       .filter((graph) => graph.sourceSetName === selectedSourceSetName);
@@ -508,48 +483,14 @@ export default function GraphToolbar() {
                               </div>
                               <div className="mt-2 w-full whitespace-pre-line pl-0 text-[10px] leading-tight text-slate-500">
                                 <div className="flex flex-wrap">
-                                  {(() => {
-                                    // VLM: collapse runs of <image_soft_token> into a single chip.
-                                    const IMG_PLACEHOLDER = '<image_soft_token>';
-                                    type Entry = { token: string; runLength: number };
-                                    const collapsed: Entry[] = [];
-                                    let _i = 0;
-                                    while (_i < graph.promptTokens.length) {
-                                      const _t = graph.promptTokens[_i];
-                                      if (_t === IMG_PLACEHOLDER) {
-                                        let _n = 0;
-                                        while (
-                                          _i + _n < graph.promptTokens.length &&
-                                          graph.promptTokens[_i + _n] === IMG_PLACEHOLDER
-                                        ) {
-                                          _n += 1;
-                                        }
-                                        collapsed.push({ token: IMG_PLACEHOLDER, runLength: _n });
-                                        _i += _n;
-                                      } else {
-                                        collapsed.push({ token: _t, runLength: 1 });
-                                        _i += 1;
-                                      }
-                                    }
-                                    return collapsed.map((entry, i) => {
-                                      const isImageRun = entry.token === IMG_PLACEHOLDER;
-                                      return (
-                                        <Fragment key={`${entry.token}-${i}`}>
-                                          <span
-                                            className={`mx-[1px] mb-1 rounded px-[2px] py-0.5 font-mono group-hover:bg-sky-200 group-hover:text-sky-700 group-data-[highlighted]:bg-sky-200 group-data-[highlighted]:text-sky-700 ${
-                                              isImageRun ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-700'
-                                            }`}
-                                            title={isImageRun ? `${entry.runLength} image patch tokens` : undefined}
-                                          >
-                                            {isImageRun
-                                              ? `<image_tokens × ${entry.runLength}>`
-                                              : entry.token.replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
-                                          </span>
-                                          {(entry.token === '⏎' || entry.token === '⏎⏎') && <div className="w-full" />}
-                                        </Fragment>
-                                      );
-                                    });
-                                  })()}
+                                  {tokenChips(graph.promptTokens).map((chip, i) => (
+                                    <Fragment key={`${chip.token}-${i}`}>
+                                      <span className="mx-[1px] mb-1 rounded bg-slate-100 px-[2px] py-0.5 font-mono text-slate-700 group-hover:bg-sky-200 group-hover:text-sky-700 group-data-[highlighted]:bg-sky-200 group-data-[highlighted]:text-sky-700">
+                                        {chipLabel(chip).replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
+                                      </span>
+                                      {(chip.token === '⏎' || chip.token === '⏎⏎') && <div className="w-full" />}
+                                    </Fragment>
+                                  ))}
                                 </div>
                               </div>
                             </div>
@@ -630,16 +571,28 @@ export default function GraphToolbar() {
                             {myGraphs.sort((a, b) => a.slug.localeCompare(b.slug)).map((g) => renderGraphItem(g, true))}
                           </Select.Group>
                         )}
-                        {filterGraphsSetting.includes(FilterGraphType.Featured) && featuredGraphs.length > 0 && (
-                          <Select.Group className="divide-y divide-slate-200">
-                            <Select.Label className="sticky top-0 z-10 border-b border-t border-slate-100 bg-slate-50 py-2 pl-4 pr-6 pt-2.5 text-center text-xs font-bold text-slate-500">
-                              Featured Graphs
-                            </Select.Label>
-                            {featuredGraphs
-                              .sort((a, b) => a.slug.localeCompare(b.slug))
-                              .map((g) => renderGraphItem(g, session.data?.user?.id === g.userId))}
-                          </Select.Group>
-                        )}
+                        {filterGraphsSetting.includes(FilterGraphType.Featured) &&
+                          featuredGraphsWithSubgraphs.length > 0 && (
+                            <Select.Group className="divide-y divide-slate-200">
+                              <Select.Label className="sticky top-0 z-10 border-b border-t border-slate-100 bg-slate-50 py-2 pl-4 pr-6 pt-2.5 text-center text-xs font-bold text-slate-500">
+                                Featured Graphs with Subgraphs
+                              </Select.Label>
+                              {featuredGraphsWithSubgraphs
+                                .sort((a, b) => a.slug.localeCompare(b.slug))
+                                .map((g) => renderGraphItem(g, session.data?.user?.id === g.userId))}
+                            </Select.Group>
+                          )}
+                        {filterGraphsSetting.includes(FilterGraphType.Featured) &&
+                          featuredGraphsWithoutSubgraphs.length > 0 && (
+                            <Select.Group className="divide-y divide-slate-200">
+                              <Select.Label className="sticky top-0 z-10 border-b border-t border-slate-100 bg-slate-50 py-2 pl-4 pr-6 pt-2.5 text-center text-xs font-bold text-slate-500">
+                                Featured Graphs
+                              </Select.Label>
+                              {featuredGraphsWithoutSubgraphs
+                                .sort((a, b) => a.slug.localeCompare(b.slug))
+                                .map((g) => renderGraphItem(g, session.data?.user?.id === g.userId))}
+                            </Select.Group>
+                          )}
                         {/* {filterGraphsSetting.includes(FilterGraphType.Community) && communityGraphs.length > 0 && (
                           <Select.Group className="divide-y divide-slate-200">
                             <Select.Label className="sticky top-0 z-10 border-b border-t border-slate-100 bg-slate-50 py-2 pl-4 pr-6 pt-2.5 text-center text-xs font-bold text-slate-500">
@@ -703,7 +656,10 @@ export default function GraphToolbar() {
               size="sm"
               className="flex h-12 items-center justify-center gap-x-1 whitespace-nowrap border-emerald-500 bg-emerald-50 text-xs font-medium leading-none text-emerald-600 hover:bg-emerald-100 hover:text-emerald-700"
               onClick={() => {
-                setIsGenerateGraphModalOpen(true, selectedMetadataGraph?.prompt.replaceAll('<bos>', '') || '');
+                // Seeded with the stored prompt verbatim. The modal parses it
+                // against the model's own tokenizer, which is what strips the
+                // BOS and splits out chat turns.
+                setIsGenerateGraphModalOpen(true, selectedMetadataGraph?.prompt || '');
               }}
               title="Modify the prompt or use a different transcoder set."
               disabled={selectedMetadataGraph === null || !selectedGraph}

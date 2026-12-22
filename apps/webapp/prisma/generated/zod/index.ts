@@ -11,37 +11,43 @@ import { Prisma } from '@prisma/client';
 export type NullableJsonInput = Prisma.JsonValue | null | 'JsonNull' | 'DbNull' | Prisma.NullTypes.DbNull | Prisma.NullTypes.JsonNull;
 
 export const transformJsonNull = (v?: NullableJsonInput) => {
-  if (!v || v === 'DbNull') return Prisma.DbNull;
-  if (v === 'JsonNull') return Prisma.JsonNull;
+  if (!v || v === 'DbNull') return Prisma.NullTypes.DbNull;
+  if (v === 'JsonNull') return Prisma.NullTypes.JsonNull;
   return v;
 };
 
-export const JsonValue: z.ZodType<Prisma.JsonValue> = z.union([
-  z.string(),
-  z.number(),
-  z.boolean(),
-  z.lazy(() => z.array(JsonValue)),
-  z.lazy(() => z.record(JsonValue)),
-]);
+export const JsonValueSchema: z.ZodType<Prisma.JsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.literal(null),
+    z.record(z.string(), z.lazy(() => JsonValueSchema.optional())),
+    z.array(z.lazy(() => JsonValueSchema)),
+  ])
+);
 
-export type JsonValueType = z.infer<typeof JsonValue>;
+export type JsonValueType = z.infer<typeof JsonValueSchema>;
 
 export const NullableJsonValue = z
-  .union([JsonValue, z.literal('DbNull'), z.literal('JsonNull')])
+  .union([JsonValueSchema, z.literal('DbNull'), z.literal('JsonNull')])
   .nullable()
   .transform((v) => transformJsonNull(v));
 
 export type NullableJsonValueType = z.infer<typeof NullableJsonValue>;
 
-export const InputJsonValue: z.ZodType<Prisma.InputJsonValue> = z.union([
-  z.string(),
-  z.number(),
-  z.boolean(),
-  z.lazy(() => z.array(InputJsonValue.nullable())),
-  z.lazy(() => z.record(InputJsonValue.nullable())),
-]);
+export const InputJsonValueSchema: z.ZodType<Prisma.InputJsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.object({ toJSON: z.any() }),
+    z.record(z.string(), z.lazy(() => z.union([InputJsonValueSchema, z.literal(null)]))),
+    z.array(z.lazy(() => z.union([InputJsonValueSchema, z.literal(null)]))),
+  ])
+);
 
-export type InputJsonValueType = z.infer<typeof InputJsonValue>;
+export type InputJsonValueType = z.infer<typeof InputJsonValueSchema>;
 
 
 /////////////////////////////////////////
@@ -58,13 +64,17 @@ export const SessionScalarFieldEnumSchema = z.enum(['id','sessionToken','userId'
 
 export const UserSecretScalarFieldEnumSchema = z.enum(['id','username','type','value','createdAt','updatedAt']);
 
-export const UserScalarFieldEnumSchema = z.enum(['id','name','bio','email','emailVerified','githubUsername','bot','image','admin','canTriggerExplanations','emailNewsletterNotification','emailUnsubscribeAll','emailUnsubscribeCode','createdAt']);
+export const UserScalarFieldEnumSchema = z.enum(['id','name','bio','email','emailVerified','githubUsername','bot','image','admin','canTriggerExplanations','canUploadExplanations','isProblemEditor','emailNewsletterNotification','emailUnsubscribeAll','emailUnsubscribeCode','createdAt']);
 
 export const GraphMetadataSubgraphScalarFieldEnumSchema = z.enum(['id','displayName','graphMetadataId','pinnedIds','supernodes','clerps','pruningThreshold','densityThreshold','userId','isFeaturedSolution','createdAt','updatedAt']);
 
 export const GraphMetadataScalarFieldEnumSchema = z.enum(['id','modelId','sourceSetName','slug','promptTokens','prompt','titlePrefix','isFeatured','url','userId','createdAt','updatedAt']);
 
 export const GraphMetadataDataPutRequestScalarFieldEnumSchema = z.enum(['id','ipAddress','filename','url','userId','createdAt']);
+
+export const JlensShareScalarFieldEnumSchema = z.enum(['id','kind','modelId','url','description','lockedTokens','selectedPositions','lensColumns','activeLensModeTab','topN','hideNonWordTokens','temperature','numCompletionTokens','steerToken','steerType','steerLayers','steerStrength','steerAblate','steerMode','swapToken','steerGenerated','numPromptTokens','userId','createdAt','updatedAt']);
+
+export const JlensSharePutRequestScalarFieldEnumSchema = z.enum(['id','ipAddress','filename','url','userId','createdAt']);
 
 export const ListCommentScalarFieldEnumSchema = z.enum(['id','listId','text','userId','createdAt']);
 
@@ -76,19 +86,23 @@ export const ListsOnActivationsScalarFieldEnumSchema = z.enum(['activationId','l
 
 export const VerificationTokenScalarFieldEnumSchema = z.enum(['identifier','token','expires']);
 
-export const ModelScalarFieldEnumSchema = z.enum(['id','displayNameShort','displayName','creatorId','tlensId','dimension','thinking','visibility','defaultSourceSetName','defaultSourceId','defaultGraphSourceSetName','inferenceEnabled','instruct','layers','neuronsPerLayer','createdAt','owner','updatedAt','website']);
+export const SignInEmailLogScalarFieldEnumSchema = z.enum(['id','to','toKey','sentAt']);
 
-export const GraphHostSourceScalarFieldEnumSchema = z.enum(['id','name','hostUrl','runpodServerlessUrl','modelId','createdAt','updatedAt']);
+export const ModelScalarFieldEnumSchema = z.enum(['id','displayNameShort','displayName','creatorId','tlensId','openRouterId','hfRepoId','dimension','thinking','visibility','defaultSourceSetName','defaultSourceId','defaultGraphSourceSetName','inferenceEnabled','instruct','layers','neuronsPerLayer','createdAt','owner','updatedAt','website']);
 
-export const GraphHostSourceOnSourceSetScalarFieldEnumSchema = z.enum(['sourceSetName','sourceSetModelId','graphHostSourceId']);
+export const ModelHeadMetricsScalarFieldEnumSchema = z.enum(['id','modelId','layer','headIndex','modelName','datasetName','nSequences','seqLen','dtype','attnImplementation','selfAttentionScore','prevTokenScore','patternEntropy','qkDistance','qkDistanceVariance','inductionScore','qkDistanceHistogram','topQueryTokens','topKeyTokens','activationHistogram','headStatistics','createdAt','updatedAt']);
 
-export const InferenceHostSourceScalarFieldEnumSchema = z.enum(['id','name','hostUrl','engine','modelId','runpodServerlessUrl','createdAt','updatedAt']);
+export const ModelHeadSequenceScalarFieldEnumSchema = z.enum(['id','modelId','layer','headIndex','modelName','datasetName','nSequences','dtype','attnImplementation','interval','tokens','attentionIndices','attentionValues','maxActivation','createdAt','updatedAt']);
 
-export const InferenceHostSourceOnSourceScalarFieldEnumSchema = z.enum(['sourceId','sourceModelId','inferenceHostId']);
+export const ComputeHostScalarFieldEnumSchema = z.enum(['id','name','hostUrl','service','provider','providerRef','modelId','nlaSourceId','createdAt','updatedAt']);
+
+export const ComputeHostOnSourceScalarFieldEnumSchema = z.enum(['sourceId','sourceModelId','computeHostId']);
+
+export const ComputeHostOnSourceSetScalarFieldEnumSchema = z.enum(['sourceSetName','sourceSetModelId','computeHostId']);
 
 export const SourceScalarFieldEnumSchema = z.enum(['id','modelId','hasDashboards','inferenceEnabled','saelensConfig','saelensRelease','saelensSaeId','hfRepoId','hfFolderId','visibility','defaultOfModelId','setName','creatorId','hasUmap','hasUmapLogSparsity','hasUmapClusters','num_prompts','num_tokens_in_prompt','dataset','notes','cosSimMatchModelId','cosSimMatchSourceId','createdAt']);
 
-export const SourceSetScalarFieldEnumSchema = z.enum(['modelId','name','hasDashboards','allowInferenceSearch','visibility','description','type','creatorName','urls','creatorEmail','creatorId','releaseName','hasGraphs','graphEnabled','similarityMatrixEnabled','defaultOfModelId','defaultGraphModelId','defaultRange','defaultShowBreaks','showDfa','showCorrelated','showHeadAttribution','showUmap','createdAt']);
+export const SourceSetScalarFieldEnumSchema = z.enum(['modelId','name','hasDashboards','allowInferenceSearch','visibility','description','type','creatorName','urls','creatorEmail','creatorId','releaseName','hasGraphs','graphEnabled','similarityMatrixEnabled','defaultOfModelId','defaultGraphModelId','defaultRange','defaultShowBreaks','showDfa','showCorrelated','showHeadAttribution','showUmap','externalDashboardsUrl','createdAt']);
 
 export const SourceReleaseScalarFieldEnumSchema = z.enum(['name','visibility','isNewUi','featured','description','descriptionShort','urls','creatorEmail','creatorName','creatorNameShort','creatorId','defaultSourceSetName','defaultSourceId','defaultUmapSourceIds','createdAt']);
 
@@ -98,13 +112,15 @@ export const EvalTypeScalarFieldEnumSchema = z.enum(['name','displayName','descr
 
 export const NeuronScalarFieldEnumSchema = z.enum(['modelId','layer','index','sourceSetName','creatorId','createdAt','maxActApprox','hasVector','vector','vectorLabel','vectorDefaultSteerStrength','hookName','topkCosSimIndices','topkCosSimValues','neuron_alignment_indices','neuron_alignment_values','neuron_alignment_l1','correlated_neurons_indices','correlated_neurons_pearson','correlated_neurons_l1','correlated_features_indices','correlated_features_pearson','correlated_features_l1','neg_str','neg_values','pos_str','pos_values','frac_nonzero','freq_hist_data_bar_heights','freq_hist_data_bar_values','logits_hist_data_bar_heights','logits_hist_data_bar_values','decoder_weights_dist','umap_cluster','umap_log_feature_sparsity','umap_x','umap_y']);
 
-export const ExplanationScalarFieldEnumSchema = z.enum(['id','modelId','layer','index','description','authorId','triggeredByUserId','notes','scoreV1','scoreV2','umap_x','umap_y','umap_cluster','umap_log_feature_sparsity','typeName','explanationModelName','createdAt','updatedAt']);
+export const ExplanationScalarFieldEnumSchema = z.enum(['id','modelId','layer','index','description','authorId','triggeredByUserId','notes','scoreV1','scoreV2','umap_x','umap_y','umap_cluster','umap_log_feature_sparsity','typeName','explanationModelName','pole','aspect','steerStrength','sourceUrl','contributorName','contributorUrl','metadata','createdAt','updatedAt']);
 
 export const ExplanationModelSettingsScalarFieldEnumSchema = z.enum(['id','temperature','maxTokens','topP','frequencyPenalty']);
 
 export const ExplanationModelTypeScalarFieldEnumSchema = z.enum(['name','displayName','description','featured','openRouterModelId','url','creatorName','createdAt','updatedAt']);
 
-export const ExplanationTypeScalarFieldEnumSchema = z.enum(['name','displayName','description','featured','isAttention','explainerModelSettingsId','settings','url','creatorName','creatorId','createdAt','updatedAt']);
+export const ExplanationTypeScalarFieldEnumSchema = z.enum(['name','displayName','description','featured','isAttention','explainerModelSettingsId','settings','url','creatorName','creatorId','license','licenseUrl','citation','createdAt','updatedAt']);
+
+export const NeuronTokenListScalarFieldEnumSchema = z.enum(['id','modelId','layer','index','typeName','creatorId','name','pole','aspect','tokens','values','metadata','createdAt','updatedAt']);
 
 export const ExplanationScoreScalarFieldEnumSchema = z.enum(['id','initiatedByUserId','value','explanationId','explanationScoreTypeName','explanationScoreModelName','jsonDetails','createdAt']);
 
@@ -116,7 +132,7 @@ export const ExplanationActivationV1ScalarFieldEnumSchema = z.enum(['id','explan
 
 export const VoteScalarFieldEnumSchema = z.enum(['id','voterId','reason','points','explanationId','createdAt','updatedAt']);
 
-export const ActivationScalarFieldEnumSchema = z.enum(['id','tokens','dataIndex','index','layer','modelId','dataSource','maxValue','maxValueTokenIndex','minValue','values','dfaValues','dfaTargetIndex','dfaMaxValue','creatorId','createdAt','lossValues','logitContributions','binMin','binMax','binContains','qualifyingTokenIndex']);
+export const ActivationScalarFieldEnumSchema = z.enum(['id','tokens','dataIndex','index','layer','modelId','dataSource','maxValue','maxValueTokenIndex','minValue','values','dfaValues','dfaTargetIndex','dfaMaxValue','zQIndices','zKIndices','zValues','creatorId','createdAt','lossValues','logitContributions','binMin','binMax','binContains','qualifyingTokenIndex']);
 
 export const CommentScalarFieldEnumSchema = z.enum(['id','modelId','layer','index','text','userId','createdAt']);
 
@@ -128,27 +144,67 @@ export const SavedSearchActivationScalarFieldEnumSchema = z.enum(['savedSearchId
 
 export const SteerOutputToNeuronScalarFieldEnumSchema = z.enum(['modelId','layer','index','strength','steerOutputId']);
 
-export const SteerOutputScalarFieldEnumSchema = z.enum(['id','type','modelId','steerSpecialTokens','inputText','inputTextMd5','inputTextChatTemplate','inputTextChatTemplateMd5','outputText','outputTextChatTemplate','temperature','numTokens','freqPenalty','seed','strengthMultiplier','steerMethod','createdAt','creatorId','version','logprobs','connectedDefaultOutputId','connectedSteerOutputIds','capMonitorOutput']);
+export const SteerOutputScalarFieldEnumSchema = z.enum(['id','type','modelId','steerSpecialTokens','inputText','inputTextMd5','inputTextChatTemplate','inputTextChatTemplateMd5','outputText','outputTextChatTemplate','temperature','numTokens','freqPenalty','presencePenalty','seed','strengthMultiplier','steerMethod','createdAt','creatorId','version','logprobs','connectedDefaultOutputId','connectedSteerOutputIds','capMonitorOutput']);
+
+export const ProblemNodeScalarFieldEnumSchema = z.enum(['id','nodeTypes','parentId','title','description','author','mainUrl','additionalUrls','applicationTags','approvalState','approverId','createdById','createdAt','updatedAt']);
+
+export const ProblemEdgeScalarFieldEnumSchema = z.enum(['id','sourceNodeId','targetNodeId','type','approvalState','approverId','createdById','createdAt']);
+
+export const ProblemNodeCommentScalarFieldEnumSchema = z.enum(['id','problemNodeId','parentCommentId','text','userId','createdAt','updatedAt']);
+
+export const ProblemNodeLogScalarFieldEnumSchema = z.enum(['id','timestamp','userId','problemNodeId','action','details']);
+
+export const NlaSourceScalarFieldEnumSchema = z.enum(['id','modelId','displayName','description','url','author','av','ar','layerNum','norm','createdAt']);
+
+export const NlaExplainCacheScalarFieldEnumSchema = z.enum(['id','text','textHash','numCompletionTokens','temperature','modelId','nlaSourceId','sortedPositions','tokens','resultJson','createdAt']);
+
+export const NlaExplainShareScalarFieldEnumSchema = z.enum(['id','cacheId','position','paragraph','highlightStart','highlightEnd','comment','featured','featuredDisplayName','createdAt']);
+
+export const SampleDatasetScalarFieldEnumSchema = z.enum(['id','name','description','url','createdByUserId','createdAt']);
+
+export const SampleScalarFieldEnumSchema = z.enum(['id','type','modelId','datasetId','sampleIndex','groundTruth','conversation','conversationTokenized','conversationTokenizedStr','finalResponseStartIndex','userId','elo','vettedAt','vettedBy','createdAt']);
+
+export const ProbeScalarFieldEnumSchema = z.enum(['id','customLabel','modelId','type','userId','architecture','tokenSelection','reductionMethod','layers','weights','bias','weightsBlob','elo','createdAt','creatorNote']);
+
+export const ProbeMatchScalarFieldEnumSchema = z.enum(['id','probeId','sampleId','probeCorrect','probeScore','tokenScores','createdAt']);
+
+export const ProbeLogScalarFieldEnumSchema = z.enum(['id','action','modelId','userId','probeId','sampleId','details','createdAt']);
+
+export const ProcessLockScalarFieldEnumSchema = z.enum(['name','startedAt','expiresAt','details']);
+
+export const VectorTagScalarFieldEnumSchema = z.enum(['name','displayName','description','creatorId','createdAt']);
+
+export const VectorTagOnVectorScalarFieldEnumSchema = z.enum(['vectorId','tagName','addedAt']);
+
+export const VectorScalarFieldEnumSchema = z.enum(['id','modelId','name','author','layers','polePositive','poleNegative','polePositiveDescription','poleNegativeDescription','displayName','caveat','values','projectionParams','hfRepoId','hfFolderId','visibility','creatorId','createdAt']);
 
 export const SortOrderSchema = z.enum(['asc','desc']);
 
-export const JsonNullValueInputSchema = z.enum(['JsonNull',]);
+export const JsonNullValueInputSchema: z.ZodType<Prisma.JsonNullValueInput> = z.enum(['JsonNull',]).transform((value) => (value === 'JsonNull' ? Prisma.JsonNull : value));
 
-export const NullableJsonNullValueInputSchema = z.enum(['DbNull','JsonNull',]).transform((v) => transformJsonNull(v));
+export const NullableJsonNullValueInputSchema: z.ZodType<Prisma.NullableJsonNullValueInput> = z.enum(['DbNull','JsonNull',]).transform((value) => value === 'JsonNull' ? Prisma.JsonNull : value === 'DbNull' ? Prisma.DbNull : value);
 
 export const QueryModeSchema = z.enum(['default','insensitive']);
 
 export const NullsOrderSchema = z.enum(['first','last']);
 
-export const JsonNullValueFilterSchema = z.enum(['DbNull','JsonNull','AnyNull',]);
+export const JsonNullValueFilterSchema: z.ZodType<Prisma.JsonNullValueFilter> = z.enum(['DbNull','JsonNull','AnyNull',]).transform((value) => value === 'JsonNull' ? Prisma.JsonNull : value === 'DbNull' ? Prisma.DbNull : value === 'AnyNull' ? Prisma.AnyNull : value);
 
 export const UserSecretTypeSchema = z.enum(['NEURONPEDIA','OPENAI','GOOGLE','ANTHROPIC','OPENROUTER']);
 
 export type UserSecretTypeType = `${z.infer<typeof UserSecretTypeSchema>}`
 
-export const InferenceEngineSchema = z.enum(['TRANSFORMER_LENS','NNSIGHT','CSPACE']);
+export const ComputeServiceSchema = z.enum(['INFERENCE','GRAPH','NLA','AUTOINTERP','SPARSITY']);
 
-export type InferenceEngineType = `${z.infer<typeof InferenceEngineSchema>}`
+export type ComputeServiceType = `${z.infer<typeof ComputeServiceSchema>}`
+
+export const ExplanationPoleSchema = z.enum(['POSITIVE','NEGATIVE','BOTH']);
+
+export type ExplanationPoleType = `${z.infer<typeof ExplanationPoleSchema>}`
+
+export const ExplanationAspectSchema = z.enum(['ACTIVATION','STEERING']);
+
+export type ExplanationAspectType = `${z.infer<typeof ExplanationAspectSchema>}`
 
 export const SteerOutputTypeSchema = z.enum(['DEFAULT','STEERED']);
 
@@ -157,6 +213,38 @@ export type SteerOutputTypeType = `${z.infer<typeof SteerOutputTypeSchema>}`
 export const VisibilitySchema = z.enum(['PUBLIC','UNLISTED','PRIVATE']);
 
 export type VisibilityType = `${z.infer<typeof VisibilitySchema>}`
+
+export const ProblemNodeTypeSchema = z.enum(['topic','paper','tool','dataset','eval','replication','model']);
+
+export type ProblemNodeTypeType = `${z.infer<typeof ProblemNodeTypeSchema>}`
+
+export const ProblemNodeApprovalStateSchema = z.enum(['APPROVED','REJECTED','PENDING']);
+
+export type ProblemNodeApprovalStateType = `${z.infer<typeof ProblemNodeApprovalStateSchema>}`
+
+export const ProblemEdgeTypeSchema = z.enum(['raises','addresses','extends','replicates','related_to']);
+
+export type ProblemEdgeTypeType = `${z.infer<typeof ProblemEdgeTypeSchema>}`
+
+export const ProbeSampleTypeSchema = z.enum(['DECEPTION']);
+
+export type ProbeSampleTypeType = `${z.infer<typeof ProbeSampleTypeSchema>}`
+
+export const ProbeArchitectureSchema = z.enum(['LINEAR','MLP']);
+
+export type ProbeArchitectureType = `${z.infer<typeof ProbeArchitectureSchema>}`
+
+export const TokenSelectionSchema = z.enum(['LAST_ASSISTANT','ALL_TOKENS','EOT_TOKEN','REASONING_ONLY']);
+
+export type TokenSelectionType = `${z.infer<typeof TokenSelectionSchema>}`
+
+export const ReductionMethodSchema = z.enum(['MEAN_POOL','LAST_TOKEN','MAX_POOL']);
+
+export type ReductionMethodType = `${z.infer<typeof ReductionMethodSchema>}`
+
+export const ProbeLogActionSchema = z.enum(['NEW_PROBE','NEW_SAMPLE','SAMPLE_ACCEPTED','SAMPLE_REJECTED','RANK_CHANGE']);
+
+export type ProbeLogActionType = `${z.infer<typeof ProbeLogActionSchema>}`
 
 /////////////////////////////////////////
 // MODELS
@@ -167,7 +255,7 @@ export type VisibilityType = `${z.infer<typeof VisibilitySchema>}`
 /////////////////////////////////////////
 
 export const AccountSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   userId: z.string(),
   type: z.string(),
   provider: z.string(),
@@ -228,7 +316,7 @@ export const AccountWithPartialRelationsSchema: z.ZodType<AccountWithPartialRela
 /////////////////////////////////////////
 
 export const SessionSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   sessionToken: z.string(),
   userId: z.string(),
   expires: z.coerce.date(),
@@ -282,7 +370,7 @@ export const SessionWithPartialRelationsSchema: z.ZodType<SessionWithPartialRela
 
 export const UserSecretSchema = z.object({
   type: UserSecretTypeSchema,
-  id: z.string().cuid(),
+  id: z.cuid(),
   username: z.string(),
   value: z.string(),
   createdAt: z.coerce.date(),
@@ -336,7 +424,7 @@ export const UserSecretWithPartialRelationsSchema: z.ZodType<UserSecretWithParti
 /////////////////////////////////////////
 
 export const UserSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   name: z.string().regex(new RegExp(/^[a-zA-Z0-9-.]+$/), "Name should contain only numbers, letters, dashes, and periods.",).min(1).max(39).transform((val) => val.toLowerCase()),
   bio: z.string().nullable(),
   email: z.string().nullable(),
@@ -346,9 +434,11 @@ export const UserSchema = z.object({
   image: z.string().nullable(),
   admin: z.boolean(),
   canTriggerExplanations: z.boolean(),
+  canUploadExplanations: z.boolean(),
+  isProblemEditor: z.boolean(),
   emailNewsletterNotification: z.boolean(),
   emailUnsubscribeAll: z.boolean(),
-  emailUnsubscribeCode: z.string().cuid(),
+  emailUnsubscribeCode: z.cuid(),
   createdAt: z.coerce.date(),
 })
 
@@ -369,6 +459,7 @@ export type UserRelations = {
   secrets: UserSecretWithRelations[];
   accounts: AccountWithRelations[];
   explanations: ExplanationWithRelations[];
+  tokenLists: NeuronTokenListWithRelations[];
   triggeredExplanations: ExplanationWithRelations[];
   neurons: NeuronWithRelations[];
   sources: SourceWithRelations[];
@@ -392,6 +483,18 @@ export type UserRelations = {
   graphMetadatas: GraphMetadataWithRelations[];
   graphMetadataDataPutRequests: GraphMetadataDataPutRequestWithRelations[];
   graphMetadataSubgraphs: GraphMetadataSubgraphWithRelations[];
+  jlensShares: JlensShareWithRelations[];
+  jlensSharePutRequests: JlensSharePutRequestWithRelations[];
+  samples: SampleWithRelations[];
+  probes: ProbeWithRelations[];
+  vectors: VectorWithRelations[];
+  vectorTags: VectorTagWithRelations[];
+  problemNodesCreated: ProblemNodeWithRelations[];
+  problemNodesApproved: ProblemNodeWithRelations[];
+  problemEdgesCreated: ProblemEdgeWithRelations[];
+  problemEdgesApproved: ProblemEdgeWithRelations[];
+  problemNodeComments: ProblemNodeCommentWithRelations[];
+  problemNodeLogs: ProblemNodeLogWithRelations[];
 };
 
 export type UserWithRelations = z.infer<typeof UserSchema> & UserRelations
@@ -400,6 +503,7 @@ export const UserWithRelationsSchema: z.ZodType<UserWithRelations> = UserSchema.
   secrets: z.lazy(() => UserSecretWithRelationsSchema).array(),
   accounts: z.lazy(() => AccountWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListWithRelationsSchema).array(),
   triggeredExplanations: z.lazy(() => ExplanationWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronWithRelationsSchema).array(),
   sources: z.lazy(() => SourceWithRelationsSchema).array(),
@@ -423,6 +527,18 @@ export const UserWithRelationsSchema: z.ZodType<UserWithRelations> = UserSchema.
   graphMetadatas: z.lazy(() => GraphMetadataWithRelationsSchema).array(),
   graphMetadataDataPutRequests: z.lazy(() => GraphMetadataDataPutRequestWithRelationsSchema).array(),
   graphMetadataSubgraphs: z.lazy(() => GraphMetadataSubgraphWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensShareWithRelationsSchema).array(),
+  jlensSharePutRequests: z.lazy(() => JlensSharePutRequestWithRelationsSchema).array(),
+  samples: z.lazy(() => SampleWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbeWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorWithRelationsSchema).array(),
+  vectorTags: z.lazy(() => VectorTagWithRelationsSchema).array(),
+  problemNodesCreated: z.lazy(() => ProblemNodeWithRelationsSchema).array(),
+  problemNodesApproved: z.lazy(() => ProblemNodeWithRelationsSchema).array(),
+  problemEdgesCreated: z.lazy(() => ProblemEdgeWithRelationsSchema).array(),
+  problemEdgesApproved: z.lazy(() => ProblemEdgeWithRelationsSchema).array(),
+  problemNodeComments: z.lazy(() => ProblemNodeCommentWithRelationsSchema).array(),
+  problemNodeLogs: z.lazy(() => ProblemNodeLogWithRelationsSchema).array(),
 }))
 
 // USER PARTIAL RELATION SCHEMA
@@ -432,6 +548,7 @@ export type UserPartialRelations = {
   secrets?: UserSecretPartialWithRelations[];
   accounts?: AccountPartialWithRelations[];
   explanations?: ExplanationPartialWithRelations[];
+  tokenLists?: NeuronTokenListPartialWithRelations[];
   triggeredExplanations?: ExplanationPartialWithRelations[];
   neurons?: NeuronPartialWithRelations[];
   sources?: SourcePartialWithRelations[];
@@ -455,6 +572,18 @@ export type UserPartialRelations = {
   graphMetadatas?: GraphMetadataPartialWithRelations[];
   graphMetadataDataPutRequests?: GraphMetadataDataPutRequestPartialWithRelations[];
   graphMetadataSubgraphs?: GraphMetadataSubgraphPartialWithRelations[];
+  jlensShares?: JlensSharePartialWithRelations[];
+  jlensSharePutRequests?: JlensSharePutRequestPartialWithRelations[];
+  samples?: SamplePartialWithRelations[];
+  probes?: ProbePartialWithRelations[];
+  vectors?: VectorPartialWithRelations[];
+  vectorTags?: VectorTagPartialWithRelations[];
+  problemNodesCreated?: ProblemNodePartialWithRelations[];
+  problemNodesApproved?: ProblemNodePartialWithRelations[];
+  problemEdgesCreated?: ProblemEdgePartialWithRelations[];
+  problemEdgesApproved?: ProblemEdgePartialWithRelations[];
+  problemNodeComments?: ProblemNodeCommentPartialWithRelations[];
+  problemNodeLogs?: ProblemNodeLogPartialWithRelations[];
 };
 
 export type UserPartialWithRelations = z.infer<typeof UserPartialSchema> & UserPartialRelations
@@ -463,6 +592,7 @@ export const UserPartialWithRelationsSchema: z.ZodType<UserPartialWithRelations>
   secrets: z.lazy(() => UserSecretPartialWithRelationsSchema).array(),
   accounts: z.lazy(() => AccountPartialWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
   triggeredExplanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   sources: z.lazy(() => SourcePartialWithRelationsSchema).array(),
@@ -486,6 +616,18 @@ export const UserPartialWithRelationsSchema: z.ZodType<UserPartialWithRelations>
   graphMetadatas: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
   graphMetadataDataPutRequests: z.lazy(() => GraphMetadataDataPutRequestPartialWithRelationsSchema).array(),
   graphMetadataSubgraphs: z.lazy(() => GraphMetadataSubgraphPartialWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensSharePartialWithRelationsSchema).array(),
+  jlensSharePutRequests: z.lazy(() => JlensSharePutRequestPartialWithRelationsSchema).array(),
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbePartialWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorPartialWithRelationsSchema).array(),
+  vectorTags: z.lazy(() => VectorTagPartialWithRelationsSchema).array(),
+  problemNodesCreated: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  problemNodesApproved: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  problemEdgesCreated: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  problemEdgesApproved: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  problemNodeComments: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  problemNodeLogs: z.lazy(() => ProblemNodeLogPartialWithRelationsSchema).array(),
 })).partial()
 
 export type UserWithPartialRelations = z.infer<typeof UserSchema> & UserPartialRelations
@@ -494,6 +636,7 @@ export const UserWithPartialRelationsSchema: z.ZodType<UserWithPartialRelations>
   secrets: z.lazy(() => UserSecretPartialWithRelationsSchema).array(),
   accounts: z.lazy(() => AccountPartialWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
   triggeredExplanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   sources: z.lazy(() => SourcePartialWithRelationsSchema).array(),
@@ -517,6 +660,18 @@ export const UserWithPartialRelationsSchema: z.ZodType<UserWithPartialRelations>
   graphMetadatas: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
   graphMetadataDataPutRequests: z.lazy(() => GraphMetadataDataPutRequestPartialWithRelationsSchema).array(),
   graphMetadataSubgraphs: z.lazy(() => GraphMetadataSubgraphPartialWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensSharePartialWithRelationsSchema).array(),
+  jlensSharePutRequests: z.lazy(() => JlensSharePutRequestPartialWithRelationsSchema).array(),
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbePartialWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorPartialWithRelationsSchema).array(),
+  vectorTags: z.lazy(() => VectorTagPartialWithRelationsSchema).array(),
+  problemNodesCreated: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  problemNodesApproved: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  problemEdgesCreated: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  problemEdgesApproved: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  problemNodeComments: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  problemNodeLogs: z.lazy(() => ProblemNodeLogPartialWithRelationsSchema).array(),
 }).partial())
 
 /////////////////////////////////////////
@@ -524,12 +679,12 @@ export const UserWithPartialRelationsSchema: z.ZodType<UserWithPartialRelations>
 /////////////////////////////////////////
 
 export const GraphMetadataSubgraphSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   displayName: z.string().nullable(),
   graphMetadataId: z.string(),
   pinnedIds: z.string().array(),
-  supernodes: InputJsonValue,
-  clerps: InputJsonValue,
+  supernodes: JsonValueSchema,
+  clerps: JsonValueSchema,
   pruningThreshold: z.number().nullable(),
   densityThreshold: z.number().nullable(),
   userId: z.string(),
@@ -590,7 +745,7 @@ export const GraphMetadataSubgraphWithPartialRelationsSchema: z.ZodType<GraphMet
 /////////////////////////////////////////
 
 export const GraphMetadataSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   modelId: z.string(),
   sourceSetName: z.string().nullable(),
   slug: z.string(),
@@ -666,7 +821,7 @@ export const GraphMetadataWithPartialRelationsSchema: z.ZodType<GraphMetadataWit
 /////////////////////////////////////////
 
 export const GraphMetadataDataPutRequestSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   ipAddress: z.string(),
   filename: z.string(),
   url: z.string(),
@@ -717,11 +872,145 @@ export const GraphMetadataDataPutRequestWithPartialRelationsSchema: z.ZodType<Gr
 }).partial())
 
 /////////////////////////////////////////
+// JLENS SHARE SCHEMA
+/////////////////////////////////////////
+
+export const JlensShareSchema = z.object({
+  id: z.cuid(),
+  kind: z.string(),
+  modelId: z.string(),
+  url: z.string(),
+  description: z.string().nullable(),
+  lockedTokens: JsonValueSchema,
+  selectedPositions: z.number().int().array(),
+  lensColumns: z.string().array(),
+  activeLensModeTab: z.string(),
+  topN: z.number().int(),
+  hideNonWordTokens: z.boolean(),
+  temperature: z.number(),
+  numCompletionTokens: z.number().int(),
+  steerToken: z.string().nullable(),
+  steerType: z.string().nullable(),
+  steerLayers: z.number().int().array(),
+  steerStrength: z.number().nullable(),
+  steerAblate: z.boolean().nullable(),
+  steerMode: z.string().nullable(),
+  swapToken: z.string().nullable(),
+  steerGenerated: z.boolean().nullable(),
+  numPromptTokens: z.number().int().nullable(),
+  userId: z.string().nullable(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+})
+
+export type JlensShare = z.infer<typeof JlensShareSchema>
+
+/////////////////////////////////////////
+// JLENS SHARE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const JlensSharePartialSchema = JlensShareSchema.partial()
+
+export type JlensSharePartial = z.infer<typeof JlensSharePartialSchema>
+
+// JLENS SHARE RELATION SCHEMA
+//------------------------------------------------------
+
+export type JlensShareRelations = {
+  model: ModelWithRelations;
+  user?: UserWithRelations | null;
+};
+
+export type JlensShareWithRelations = z.infer<typeof JlensShareSchema> & JlensShareRelations
+
+export const JlensShareWithRelationsSchema: z.ZodType<JlensShareWithRelations> = JlensShareSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  user: z.lazy(() => UserWithRelationsSchema).nullable(),
+}))
+
+// JLENS SHARE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type JlensSharePartialRelations = {
+  model?: ModelPartialWithRelations;
+  user?: UserPartialWithRelations | null;
+};
+
+export type JlensSharePartialWithRelations = z.infer<typeof JlensSharePartialSchema> & JlensSharePartialRelations
+
+export const JlensSharePartialWithRelationsSchema: z.ZodType<JlensSharePartialWithRelations> = JlensSharePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+})).partial()
+
+export type JlensShareWithPartialRelations = z.infer<typeof JlensShareSchema> & JlensSharePartialRelations
+
+export const JlensShareWithPartialRelationsSchema: z.ZodType<JlensShareWithPartialRelations> = JlensShareSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+}).partial())
+
+/////////////////////////////////////////
+// JLENS SHARE PUT REQUEST SCHEMA
+/////////////////////////////////////////
+
+export const JlensSharePutRequestSchema = z.object({
+  id: z.cuid(),
+  ipAddress: z.string(),
+  filename: z.string(),
+  url: z.string(),
+  userId: z.string().nullable(),
+  createdAt: z.coerce.date(),
+})
+
+export type JlensSharePutRequest = z.infer<typeof JlensSharePutRequestSchema>
+
+/////////////////////////////////////////
+// JLENS SHARE PUT REQUEST PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const JlensSharePutRequestPartialSchema = JlensSharePutRequestSchema.partial()
+
+export type JlensSharePutRequestPartial = z.infer<typeof JlensSharePutRequestPartialSchema>
+
+// JLENS SHARE PUT REQUEST RELATION SCHEMA
+//------------------------------------------------------
+
+export type JlensSharePutRequestRelations = {
+  user?: UserWithRelations | null;
+};
+
+export type JlensSharePutRequestWithRelations = z.infer<typeof JlensSharePutRequestSchema> & JlensSharePutRequestRelations
+
+export const JlensSharePutRequestWithRelationsSchema: z.ZodType<JlensSharePutRequestWithRelations> = JlensSharePutRequestSchema.merge(z.object({
+  user: z.lazy(() => UserWithRelationsSchema).nullable(),
+}))
+
+// JLENS SHARE PUT REQUEST PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type JlensSharePutRequestPartialRelations = {
+  user?: UserPartialWithRelations | null;
+};
+
+export type JlensSharePutRequestPartialWithRelations = z.infer<typeof JlensSharePutRequestPartialSchema> & JlensSharePutRequestPartialRelations
+
+export const JlensSharePutRequestPartialWithRelationsSchema: z.ZodType<JlensSharePutRequestPartialWithRelations> = JlensSharePutRequestPartialSchema.merge(z.object({
+  user: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+})).partial()
+
+export type JlensSharePutRequestWithPartialRelations = z.infer<typeof JlensSharePutRequestSchema> & JlensSharePutRequestPartialRelations
+
+export const JlensSharePutRequestWithPartialRelationsSchema: z.ZodType<JlensSharePutRequestWithPartialRelations> = JlensSharePutRequestSchema.merge(z.object({
+  user: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+}).partial())
+
+/////////////////////////////////////////
 // LIST COMMENT SCHEMA
 /////////////////////////////////////////
 
 export const ListCommentSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   listId: z.string(),
   text: z.string(),
   userId: z.string(),
@@ -780,7 +1069,7 @@ export const ListCommentWithPartialRelationsSchema: z.ZodType<ListCommentWithPar
 /////////////////////////////////////////
 
 export const ListSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   name: z.string(),
   description: z.string(),
   defaultTestText: z.string().nullable(),
@@ -989,6 +1278,27 @@ export const VerificationTokenPartialSchema = VerificationTokenSchema.partial()
 export type VerificationTokenPartial = z.infer<typeof VerificationTokenPartialSchema>
 
 /////////////////////////////////////////
+// SIGN IN EMAIL LOG SCHEMA
+/////////////////////////////////////////
+
+export const SignInEmailLogSchema = z.object({
+  id: z.cuid(),
+  to: z.string(),
+  toKey: z.string(),
+  sentAt: z.coerce.date(),
+})
+
+export type SignInEmailLog = z.infer<typeof SignInEmailLogSchema>
+
+/////////////////////////////////////////
+// SIGN IN EMAIL LOG PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const SignInEmailLogPartialSchema = SignInEmailLogSchema.partial()
+
+export type SignInEmailLogPartial = z.infer<typeof SignInEmailLogPartialSchema>
+
+/////////////////////////////////////////
 // MODEL SCHEMA
 /////////////////////////////////////////
 
@@ -999,6 +1309,8 @@ export const ModelSchema = z.object({
   displayName: z.string(),
   creatorId: z.string(),
   tlensId: z.string().nullable(),
+  openRouterId: z.string().nullable(),
+  hfRepoId: z.string().nullable(),
   dimension: z.number().int().nullable(),
   thinking: z.boolean(),
   defaultSourceSetName: z.string().nullable(),
@@ -1011,7 +1323,7 @@ export const ModelSchema = z.object({
   createdAt: z.coerce.date(),
   owner: z.string().trim().min(1),
   updatedAt: z.coerce.date(),
-  website: z.string().url().nullable(),
+  website: z.url().nullable(),
 })
 
 export type Model = z.infer<typeof ModelSchema>
@@ -1038,9 +1350,16 @@ export type ModelRelations = {
   sourceSets: SourceSetWithRelations[];
   steerOutputs: SteerOutputWithRelations[];
   evals: EvalWithRelations[];
-  sourceInferenceHosts: InferenceHostSourceWithRelations[];
-  graphHostSources: GraphHostSourceWithRelations[];
+  computeHosts: ComputeHostWithRelations[];
   graphMetadata: GraphMetadataWithRelations[];
+  jlensShares: JlensShareWithRelations[];
+  nlaSources: NlaSourceWithRelations[];
+  nlaExplainCaches: NlaExplainCacheWithRelations[];
+  headMetrics: ModelHeadMetricsWithRelations[];
+  headSequences: ModelHeadSequenceWithRelations[];
+  samples: SampleWithRelations[];
+  probes: ProbeWithRelations[];
+  vectors: VectorWithRelations[];
 };
 
 export type ModelWithRelations = z.infer<typeof ModelSchema> & ModelRelations
@@ -1056,9 +1375,16 @@ export const ModelWithRelationsSchema: z.ZodType<ModelWithRelations> = ModelSche
   sourceSets: z.lazy(() => SourceSetWithRelationsSchema).array(),
   steerOutputs: z.lazy(() => SteerOutputWithRelationsSchema).array(),
   evals: z.lazy(() => EvalWithRelationsSchema).array(),
-  sourceInferenceHosts: z.lazy(() => InferenceHostSourceWithRelationsSchema).array(),
-  graphHostSources: z.lazy(() => GraphHostSourceWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensShareWithRelationsSchema).array(),
+  nlaSources: z.lazy(() => NlaSourceWithRelationsSchema).array(),
+  nlaExplainCaches: z.lazy(() => NlaExplainCacheWithRelationsSchema).array(),
+  headMetrics: z.lazy(() => ModelHeadMetricsWithRelationsSchema).array(),
+  headSequences: z.lazy(() => ModelHeadSequenceWithRelationsSchema).array(),
+  samples: z.lazy(() => SampleWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbeWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorWithRelationsSchema).array(),
 }))
 
 // MODEL PARTIAL RELATION SCHEMA
@@ -1075,9 +1401,16 @@ export type ModelPartialRelations = {
   sourceSets?: SourceSetPartialWithRelations[];
   steerOutputs?: SteerOutputPartialWithRelations[];
   evals?: EvalPartialWithRelations[];
-  sourceInferenceHosts?: InferenceHostSourcePartialWithRelations[];
-  graphHostSources?: GraphHostSourcePartialWithRelations[];
+  computeHosts?: ComputeHostPartialWithRelations[];
   graphMetadata?: GraphMetadataPartialWithRelations[];
+  jlensShares?: JlensSharePartialWithRelations[];
+  nlaSources?: NlaSourcePartialWithRelations[];
+  nlaExplainCaches?: NlaExplainCachePartialWithRelations[];
+  headMetrics?: ModelHeadMetricsPartialWithRelations[];
+  headSequences?: ModelHeadSequencePartialWithRelations[];
+  samples?: SamplePartialWithRelations[];
+  probes?: ProbePartialWithRelations[];
+  vectors?: VectorPartialWithRelations[];
 };
 
 export type ModelPartialWithRelations = z.infer<typeof ModelPartialSchema> & ModelPartialRelations
@@ -1093,9 +1426,16 @@ export const ModelPartialWithRelationsSchema: z.ZodType<ModelPartialWithRelation
   sourceSets: z.lazy(() => SourceSetPartialWithRelationsSchema).array(),
   steerOutputs: z.lazy(() => SteerOutputPartialWithRelationsSchema).array(),
   evals: z.lazy(() => EvalPartialWithRelationsSchema).array(),
-  sourceInferenceHosts: z.lazy(() => InferenceHostSourcePartialWithRelationsSchema).array(),
-  graphHostSources: z.lazy(() => GraphHostSourcePartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostPartialWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensSharePartialWithRelationsSchema).array(),
+  nlaSources: z.lazy(() => NlaSourcePartialWithRelationsSchema).array(),
+  nlaExplainCaches: z.lazy(() => NlaExplainCachePartialWithRelationsSchema).array(),
+  headMetrics: z.lazy(() => ModelHeadMetricsPartialWithRelationsSchema).array(),
+  headSequences: z.lazy(() => ModelHeadSequencePartialWithRelationsSchema).array(),
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbePartialWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorPartialWithRelationsSchema).array(),
 })).partial()
 
 export type ModelWithPartialRelations = z.infer<typeof ModelSchema> & ModelPartialRelations
@@ -1111,246 +1451,359 @@ export const ModelWithPartialRelationsSchema: z.ZodType<ModelWithPartialRelation
   sourceSets: z.lazy(() => SourceSetPartialWithRelationsSchema).array(),
   steerOutputs: z.lazy(() => SteerOutputPartialWithRelationsSchema).array(),
   evals: z.lazy(() => EvalPartialWithRelationsSchema).array(),
-  sourceInferenceHosts: z.lazy(() => InferenceHostSourcePartialWithRelationsSchema).array(),
-  graphHostSources: z.lazy(() => GraphHostSourcePartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostPartialWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
+  jlensShares: z.lazy(() => JlensSharePartialWithRelationsSchema).array(),
+  nlaSources: z.lazy(() => NlaSourcePartialWithRelationsSchema).array(),
+  nlaExplainCaches: z.lazy(() => NlaExplainCachePartialWithRelationsSchema).array(),
+  headMetrics: z.lazy(() => ModelHeadMetricsPartialWithRelationsSchema).array(),
+  headSequences: z.lazy(() => ModelHeadSequencePartialWithRelationsSchema).array(),
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+  probes: z.lazy(() => ProbePartialWithRelationsSchema).array(),
+  vectors: z.lazy(() => VectorPartialWithRelationsSchema).array(),
 }).partial())
 
 /////////////////////////////////////////
-// GRAPH HOST SOURCE SCHEMA
+// MODEL HEAD METRICS SCHEMA
 /////////////////////////////////////////
 
-export const GraphHostSourceSchema = z.object({
-  id: z.string().cuid(),
-  name: z.string(),
-  hostUrl: z.string().nullable(),
-  runpodServerlessUrl: z.string().nullable(),
+export const ModelHeadMetricsSchema = z.object({
+  id: z.cuid(),
   modelId: z.string(),
+  layer: z.number().int(),
+  headIndex: z.number().int(),
+  modelName: z.string(),
+  datasetName: z.string(),
+  nSequences: z.number().int(),
+  seqLen: z.number().int(),
+  dtype: z.string(),
+  attnImplementation: z.string(),
+  selfAttentionScore: z.number().nullable(),
+  prevTokenScore: z.number().nullable(),
+  patternEntropy: z.number().nullable(),
+  qkDistance: z.number().nullable(),
+  qkDistanceVariance: z.number().nullable(),
+  inductionScore: z.number().nullable(),
+  qkDistanceHistogram: JsonValueSchema.nullable(),
+  topQueryTokens: JsonValueSchema.nullable(),
+  topKeyTokens: JsonValueSchema.nullable(),
+  activationHistogram: JsonValueSchema.nullable(),
+  headStatistics: JsonValueSchema.nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
 
-export type GraphHostSource = z.infer<typeof GraphHostSourceSchema>
+export type ModelHeadMetrics = z.infer<typeof ModelHeadMetricsSchema>
 
 /////////////////////////////////////////
-// GRAPH HOST SOURCE PARTIAL SCHEMA
+// MODEL HEAD METRICS PARTIAL SCHEMA
 /////////////////////////////////////////
 
-export const GraphHostSourcePartialSchema = GraphHostSourceSchema.partial()
+export const ModelHeadMetricsPartialSchema = ModelHeadMetricsSchema.partial()
 
-export type GraphHostSourcePartial = z.infer<typeof GraphHostSourcePartialSchema>
+export type ModelHeadMetricsPartial = z.infer<typeof ModelHeadMetricsPartialSchema>
 
-// GRAPH HOST SOURCE RELATION SCHEMA
+// MODEL HEAD METRICS RELATION SCHEMA
 //------------------------------------------------------
 
-export type GraphHostSourceRelations = {
+export type ModelHeadMetricsRelations = {
   model: ModelWithRelations;
-  sourceSets: GraphHostSourceOnSourceSetWithRelations[];
 };
 
-export type GraphHostSourceWithRelations = z.infer<typeof GraphHostSourceSchema> & GraphHostSourceRelations
+export type ModelHeadMetricsWithRelations = Omit<z.infer<typeof ModelHeadMetricsSchema>, "qkDistanceHistogram" | "topQueryTokens" | "topKeyTokens" | "activationHistogram" | "headStatistics"> & {
+  qkDistanceHistogram?: JsonValueType | null;
+  topQueryTokens?: JsonValueType | null;
+  topKeyTokens?: JsonValueType | null;
+  activationHistogram?: JsonValueType | null;
+  headStatistics?: JsonValueType | null;
+} & ModelHeadMetricsRelations
 
-export const GraphHostSourceWithRelationsSchema: z.ZodType<GraphHostSourceWithRelations> = GraphHostSourceSchema.merge(z.object({
+export const ModelHeadMetricsWithRelationsSchema: z.ZodType<ModelHeadMetricsWithRelations> = ModelHeadMetricsSchema.merge(z.object({
   model: z.lazy(() => ModelWithRelationsSchema),
-  sourceSets: z.lazy(() => GraphHostSourceOnSourceSetWithRelationsSchema).array(),
 }))
 
-// GRAPH HOST SOURCE PARTIAL RELATION SCHEMA
+// MODEL HEAD METRICS PARTIAL RELATION SCHEMA
 //------------------------------------------------------
 
-export type GraphHostSourcePartialRelations = {
+export type ModelHeadMetricsPartialRelations = {
   model?: ModelPartialWithRelations;
-  sourceSets?: GraphHostSourceOnSourceSetPartialWithRelations[];
 };
 
-export type GraphHostSourcePartialWithRelations = z.infer<typeof GraphHostSourcePartialSchema> & GraphHostSourcePartialRelations
+export type ModelHeadMetricsPartialWithRelations = Omit<z.infer<typeof ModelHeadMetricsPartialSchema>, "qkDistanceHistogram" | "topQueryTokens" | "topKeyTokens" | "activationHistogram" | "headStatistics"> & {
+  qkDistanceHistogram?: JsonValueType | null;
+  topQueryTokens?: JsonValueType | null;
+  topKeyTokens?: JsonValueType | null;
+  activationHistogram?: JsonValueType | null;
+  headStatistics?: JsonValueType | null;
+} & ModelHeadMetricsPartialRelations
 
-export const GraphHostSourcePartialWithRelationsSchema: z.ZodType<GraphHostSourcePartialWithRelations> = GraphHostSourcePartialSchema.merge(z.object({
+export const ModelHeadMetricsPartialWithRelationsSchema: z.ZodType<ModelHeadMetricsPartialWithRelations> = ModelHeadMetricsPartialSchema.merge(z.object({
   model: z.lazy(() => ModelPartialWithRelationsSchema),
-  sourceSets: z.lazy(() => GraphHostSourceOnSourceSetPartialWithRelationsSchema).array(),
 })).partial()
 
-export type GraphHostSourceWithPartialRelations = z.infer<typeof GraphHostSourceSchema> & GraphHostSourcePartialRelations
+export type ModelHeadMetricsWithPartialRelations = Omit<z.infer<typeof ModelHeadMetricsSchema>, "qkDistanceHistogram" | "topQueryTokens" | "topKeyTokens" | "activationHistogram" | "headStatistics"> & {
+  qkDistanceHistogram?: JsonValueType | null;
+  topQueryTokens?: JsonValueType | null;
+  topKeyTokens?: JsonValueType | null;
+  activationHistogram?: JsonValueType | null;
+  headStatistics?: JsonValueType | null;
+} & ModelHeadMetricsPartialRelations
 
-export const GraphHostSourceWithPartialRelationsSchema: z.ZodType<GraphHostSourceWithPartialRelations> = GraphHostSourceSchema.merge(z.object({
+export const ModelHeadMetricsWithPartialRelationsSchema: z.ZodType<ModelHeadMetricsWithPartialRelations> = ModelHeadMetricsSchema.merge(z.object({
   model: z.lazy(() => ModelPartialWithRelationsSchema),
-  sourceSets: z.lazy(() => GraphHostSourceOnSourceSetPartialWithRelationsSchema).array(),
 }).partial())
 
 /////////////////////////////////////////
-// GRAPH HOST SOURCE ON SOURCE SET SCHEMA
+// MODEL HEAD SEQUENCE SCHEMA
 /////////////////////////////////////////
 
-export const GraphHostSourceOnSourceSetSchema = z.object({
-  sourceSetName: z.string(),
-  sourceSetModelId: z.string(),
-  graphHostSourceId: z.string(),
+export const ModelHeadSequenceSchema = z.object({
+  id: z.cuid(),
+  modelId: z.string(),
+  layer: z.number().int(),
+  headIndex: z.number().int(),
+  modelName: z.string(),
+  datasetName: z.string(),
+  nSequences: z.number().int(),
+  dtype: z.string(),
+  attnImplementation: z.string(),
+  interval: z.number().int(),
+  tokens: z.string().array(),
+  attentionIndices: z.number().int().array(),
+  attentionValues: z.number().array(),
+  maxActivation: z.number(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
 })
 
-export type GraphHostSourceOnSourceSet = z.infer<typeof GraphHostSourceOnSourceSetSchema>
+export type ModelHeadSequence = z.infer<typeof ModelHeadSequenceSchema>
 
 /////////////////////////////////////////
-// GRAPH HOST SOURCE ON SOURCE SET PARTIAL SCHEMA
+// MODEL HEAD SEQUENCE PARTIAL SCHEMA
 /////////////////////////////////////////
 
-export const GraphHostSourceOnSourceSetPartialSchema = GraphHostSourceOnSourceSetSchema.partial()
+export const ModelHeadSequencePartialSchema = ModelHeadSequenceSchema.partial()
 
-export type GraphHostSourceOnSourceSetPartial = z.infer<typeof GraphHostSourceOnSourceSetPartialSchema>
+export type ModelHeadSequencePartial = z.infer<typeof ModelHeadSequencePartialSchema>
 
-// GRAPH HOST SOURCE ON SOURCE SET RELATION SCHEMA
+// MODEL HEAD SEQUENCE RELATION SCHEMA
 //------------------------------------------------------
 
-export type GraphHostSourceOnSourceSetRelations = {
-  sourceSet: SourceSetWithRelations;
-  graphHostSource: GraphHostSourceWithRelations;
+export type ModelHeadSequenceRelations = {
+  model: ModelWithRelations;
 };
 
-export type GraphHostSourceOnSourceSetWithRelations = z.infer<typeof GraphHostSourceOnSourceSetSchema> & GraphHostSourceOnSourceSetRelations
+export type ModelHeadSequenceWithRelations = z.infer<typeof ModelHeadSequenceSchema> & ModelHeadSequenceRelations
 
-export const GraphHostSourceOnSourceSetWithRelationsSchema: z.ZodType<GraphHostSourceOnSourceSetWithRelations> = GraphHostSourceOnSourceSetSchema.merge(z.object({
-  sourceSet: z.lazy(() => SourceSetWithRelationsSchema),
-  graphHostSource: z.lazy(() => GraphHostSourceWithRelationsSchema),
+export const ModelHeadSequenceWithRelationsSchema: z.ZodType<ModelHeadSequenceWithRelations> = ModelHeadSequenceSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
 }))
 
-// GRAPH HOST SOURCE ON SOURCE SET PARTIAL RELATION SCHEMA
+// MODEL HEAD SEQUENCE PARTIAL RELATION SCHEMA
 //------------------------------------------------------
 
-export type GraphHostSourceOnSourceSetPartialRelations = {
-  sourceSet?: SourceSetPartialWithRelations;
-  graphHostSource?: GraphHostSourcePartialWithRelations;
+export type ModelHeadSequencePartialRelations = {
+  model?: ModelPartialWithRelations;
 };
 
-export type GraphHostSourceOnSourceSetPartialWithRelations = z.infer<typeof GraphHostSourceOnSourceSetPartialSchema> & GraphHostSourceOnSourceSetPartialRelations
+export type ModelHeadSequencePartialWithRelations = z.infer<typeof ModelHeadSequencePartialSchema> & ModelHeadSequencePartialRelations
 
-export const GraphHostSourceOnSourceSetPartialWithRelationsSchema: z.ZodType<GraphHostSourceOnSourceSetPartialWithRelations> = GraphHostSourceOnSourceSetPartialSchema.merge(z.object({
-  sourceSet: z.lazy(() => SourceSetPartialWithRelationsSchema),
-  graphHostSource: z.lazy(() => GraphHostSourcePartialWithRelationsSchema),
+export const ModelHeadSequencePartialWithRelationsSchema: z.ZodType<ModelHeadSequencePartialWithRelations> = ModelHeadSequencePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
 })).partial()
 
-export type GraphHostSourceOnSourceSetWithPartialRelations = z.infer<typeof GraphHostSourceOnSourceSetSchema> & GraphHostSourceOnSourceSetPartialRelations
+export type ModelHeadSequenceWithPartialRelations = z.infer<typeof ModelHeadSequenceSchema> & ModelHeadSequencePartialRelations
 
-export const GraphHostSourceOnSourceSetWithPartialRelationsSchema: z.ZodType<GraphHostSourceOnSourceSetWithPartialRelations> = GraphHostSourceOnSourceSetSchema.merge(z.object({
-  sourceSet: z.lazy(() => SourceSetPartialWithRelationsSchema),
-  graphHostSource: z.lazy(() => GraphHostSourcePartialWithRelationsSchema),
+export const ModelHeadSequenceWithPartialRelationsSchema: z.ZodType<ModelHeadSequenceWithPartialRelations> = ModelHeadSequenceSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
 }).partial())
 
 /////////////////////////////////////////
-// INFERENCE HOST SOURCE SCHEMA
+// COMPUTE HOST SCHEMA
 /////////////////////////////////////////
 
-export const InferenceHostSourceSchema = z.object({
-  engine: InferenceEngineSchema,
-  id: z.string().cuid(),
+export const ComputeHostSchema = z.object({
+  service: ComputeServiceSchema,
+  id: z.cuid(),
   name: z.string(),
   hostUrl: z.string(),
+  provider: z.string().nullable(),
+  providerRef: z.string().nullable(),
   modelId: z.string(),
-  runpodServerlessUrl: z.string().nullable(),
+  nlaSourceId: z.string().nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
 
-export type InferenceHostSource = z.infer<typeof InferenceHostSourceSchema>
+export type ComputeHost = z.infer<typeof ComputeHostSchema>
 
 /////////////////////////////////////////
-// INFERENCE HOST SOURCE PARTIAL SCHEMA
+// COMPUTE HOST PARTIAL SCHEMA
 /////////////////////////////////////////
 
-export const InferenceHostSourcePartialSchema = InferenceHostSourceSchema.partial()
+export const ComputeHostPartialSchema = ComputeHostSchema.partial()
 
-export type InferenceHostSourcePartial = z.infer<typeof InferenceHostSourcePartialSchema>
+export type ComputeHostPartial = z.infer<typeof ComputeHostPartialSchema>
 
-// INFERENCE HOST SOURCE RELATION SCHEMA
+// COMPUTE HOST RELATION SCHEMA
 //------------------------------------------------------
 
-export type InferenceHostSourceRelations = {
+export type ComputeHostRelations = {
   model: ModelWithRelations;
-  sources: InferenceHostSourceOnSourceWithRelations[];
+  sources: ComputeHostOnSourceWithRelations[];
+  sourceSets: ComputeHostOnSourceSetWithRelations[];
+  nlaSource?: NlaSourceWithRelations | null;
 };
 
-export type InferenceHostSourceWithRelations = z.infer<typeof InferenceHostSourceSchema> & InferenceHostSourceRelations
+export type ComputeHostWithRelations = z.infer<typeof ComputeHostSchema> & ComputeHostRelations
 
-export const InferenceHostSourceWithRelationsSchema: z.ZodType<InferenceHostSourceWithRelations> = InferenceHostSourceSchema.merge(z.object({
+export const ComputeHostWithRelationsSchema: z.ZodType<ComputeHostWithRelations> = ComputeHostSchema.merge(z.object({
   model: z.lazy(() => ModelWithRelationsSchema),
-  sources: z.lazy(() => InferenceHostSourceOnSourceWithRelationsSchema).array(),
+  sources: z.lazy(() => ComputeHostOnSourceWithRelationsSchema).array(),
+  sourceSets: z.lazy(() => ComputeHostOnSourceSetWithRelationsSchema).array(),
+  nlaSource: z.lazy(() => NlaSourceWithRelationsSchema).nullable(),
 }))
 
-// INFERENCE HOST SOURCE PARTIAL RELATION SCHEMA
+// COMPUTE HOST PARTIAL RELATION SCHEMA
 //------------------------------------------------------
 
-export type InferenceHostSourcePartialRelations = {
+export type ComputeHostPartialRelations = {
   model?: ModelPartialWithRelations;
-  sources?: InferenceHostSourceOnSourcePartialWithRelations[];
+  sources?: ComputeHostOnSourcePartialWithRelations[];
+  sourceSets?: ComputeHostOnSourceSetPartialWithRelations[];
+  nlaSource?: NlaSourcePartialWithRelations | null;
 };
 
-export type InferenceHostSourcePartialWithRelations = z.infer<typeof InferenceHostSourcePartialSchema> & InferenceHostSourcePartialRelations
+export type ComputeHostPartialWithRelations = z.infer<typeof ComputeHostPartialSchema> & ComputeHostPartialRelations
 
-export const InferenceHostSourcePartialWithRelationsSchema: z.ZodType<InferenceHostSourcePartialWithRelations> = InferenceHostSourcePartialSchema.merge(z.object({
+export const ComputeHostPartialWithRelationsSchema: z.ZodType<ComputeHostPartialWithRelations> = ComputeHostPartialSchema.merge(z.object({
   model: z.lazy(() => ModelPartialWithRelationsSchema),
-  sources: z.lazy(() => InferenceHostSourceOnSourcePartialWithRelationsSchema).array(),
+  sources: z.lazy(() => ComputeHostOnSourcePartialWithRelationsSchema).array(),
+  sourceSets: z.lazy(() => ComputeHostOnSourceSetPartialWithRelationsSchema).array(),
+  nlaSource: z.lazy(() => NlaSourcePartialWithRelationsSchema).nullable(),
 })).partial()
 
-export type InferenceHostSourceWithPartialRelations = z.infer<typeof InferenceHostSourceSchema> & InferenceHostSourcePartialRelations
+export type ComputeHostWithPartialRelations = z.infer<typeof ComputeHostSchema> & ComputeHostPartialRelations
 
-export const InferenceHostSourceWithPartialRelationsSchema: z.ZodType<InferenceHostSourceWithPartialRelations> = InferenceHostSourceSchema.merge(z.object({
+export const ComputeHostWithPartialRelationsSchema: z.ZodType<ComputeHostWithPartialRelations> = ComputeHostSchema.merge(z.object({
   model: z.lazy(() => ModelPartialWithRelationsSchema),
-  sources: z.lazy(() => InferenceHostSourceOnSourcePartialWithRelationsSchema).array(),
+  sources: z.lazy(() => ComputeHostOnSourcePartialWithRelationsSchema).array(),
+  sourceSets: z.lazy(() => ComputeHostOnSourceSetPartialWithRelationsSchema).array(),
+  nlaSource: z.lazy(() => NlaSourcePartialWithRelationsSchema).nullable(),
 }).partial())
 
 /////////////////////////////////////////
-// INFERENCE HOST SOURCE ON SOURCE SCHEMA
+// COMPUTE HOST ON SOURCE SCHEMA
 /////////////////////////////////////////
 
-export const InferenceHostSourceOnSourceSchema = z.object({
+export const ComputeHostOnSourceSchema = z.object({
   sourceId: z.string(),
   sourceModelId: z.string(),
-  inferenceHostId: z.string(),
+  computeHostId: z.string(),
 })
 
-export type InferenceHostSourceOnSource = z.infer<typeof InferenceHostSourceOnSourceSchema>
+export type ComputeHostOnSource = z.infer<typeof ComputeHostOnSourceSchema>
 
 /////////////////////////////////////////
-// INFERENCE HOST SOURCE ON SOURCE PARTIAL SCHEMA
+// COMPUTE HOST ON SOURCE PARTIAL SCHEMA
 /////////////////////////////////////////
 
-export const InferenceHostSourceOnSourcePartialSchema = InferenceHostSourceOnSourceSchema.partial()
+export const ComputeHostOnSourcePartialSchema = ComputeHostOnSourceSchema.partial()
 
-export type InferenceHostSourceOnSourcePartial = z.infer<typeof InferenceHostSourceOnSourcePartialSchema>
+export type ComputeHostOnSourcePartial = z.infer<typeof ComputeHostOnSourcePartialSchema>
 
-// INFERENCE HOST SOURCE ON SOURCE RELATION SCHEMA
+// COMPUTE HOST ON SOURCE RELATION SCHEMA
 //------------------------------------------------------
 
-export type InferenceHostSourceOnSourceRelations = {
+export type ComputeHostOnSourceRelations = {
   source: SourceWithRelations;
-  inferenceHost: InferenceHostSourceWithRelations;
+  computeHost: ComputeHostWithRelations;
 };
 
-export type InferenceHostSourceOnSourceWithRelations = z.infer<typeof InferenceHostSourceOnSourceSchema> & InferenceHostSourceOnSourceRelations
+export type ComputeHostOnSourceWithRelations = z.infer<typeof ComputeHostOnSourceSchema> & ComputeHostOnSourceRelations
 
-export const InferenceHostSourceOnSourceWithRelationsSchema: z.ZodType<InferenceHostSourceOnSourceWithRelations> = InferenceHostSourceOnSourceSchema.merge(z.object({
+export const ComputeHostOnSourceWithRelationsSchema: z.ZodType<ComputeHostOnSourceWithRelations> = ComputeHostOnSourceSchema.merge(z.object({
   source: z.lazy(() => SourceWithRelationsSchema),
-  inferenceHost: z.lazy(() => InferenceHostSourceWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostWithRelationsSchema),
 }))
 
-// INFERENCE HOST SOURCE ON SOURCE PARTIAL RELATION SCHEMA
+// COMPUTE HOST ON SOURCE PARTIAL RELATION SCHEMA
 //------------------------------------------------------
 
-export type InferenceHostSourceOnSourcePartialRelations = {
+export type ComputeHostOnSourcePartialRelations = {
   source?: SourcePartialWithRelations;
-  inferenceHost?: InferenceHostSourcePartialWithRelations;
+  computeHost?: ComputeHostPartialWithRelations;
 };
 
-export type InferenceHostSourceOnSourcePartialWithRelations = z.infer<typeof InferenceHostSourceOnSourcePartialSchema> & InferenceHostSourceOnSourcePartialRelations
+export type ComputeHostOnSourcePartialWithRelations = z.infer<typeof ComputeHostOnSourcePartialSchema> & ComputeHostOnSourcePartialRelations
 
-export const InferenceHostSourceOnSourcePartialWithRelationsSchema: z.ZodType<InferenceHostSourceOnSourcePartialWithRelations> = InferenceHostSourceOnSourcePartialSchema.merge(z.object({
+export const ComputeHostOnSourcePartialWithRelationsSchema: z.ZodType<ComputeHostOnSourcePartialWithRelations> = ComputeHostOnSourcePartialSchema.merge(z.object({
   source: z.lazy(() => SourcePartialWithRelationsSchema),
-  inferenceHost: z.lazy(() => InferenceHostSourcePartialWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostPartialWithRelationsSchema),
 })).partial()
 
-export type InferenceHostSourceOnSourceWithPartialRelations = z.infer<typeof InferenceHostSourceOnSourceSchema> & InferenceHostSourceOnSourcePartialRelations
+export type ComputeHostOnSourceWithPartialRelations = z.infer<typeof ComputeHostOnSourceSchema> & ComputeHostOnSourcePartialRelations
 
-export const InferenceHostSourceOnSourceWithPartialRelationsSchema: z.ZodType<InferenceHostSourceOnSourceWithPartialRelations> = InferenceHostSourceOnSourceSchema.merge(z.object({
+export const ComputeHostOnSourceWithPartialRelationsSchema: z.ZodType<ComputeHostOnSourceWithPartialRelations> = ComputeHostOnSourceSchema.merge(z.object({
   source: z.lazy(() => SourcePartialWithRelationsSchema),
-  inferenceHost: z.lazy(() => InferenceHostSourcePartialWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostPartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// COMPUTE HOST ON SOURCE SET SCHEMA
+/////////////////////////////////////////
+
+export const ComputeHostOnSourceSetSchema = z.object({
+  sourceSetName: z.string(),
+  sourceSetModelId: z.string(),
+  computeHostId: z.string(),
+})
+
+export type ComputeHostOnSourceSet = z.infer<typeof ComputeHostOnSourceSetSchema>
+
+/////////////////////////////////////////
+// COMPUTE HOST ON SOURCE SET PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ComputeHostOnSourceSetPartialSchema = ComputeHostOnSourceSetSchema.partial()
+
+export type ComputeHostOnSourceSetPartial = z.infer<typeof ComputeHostOnSourceSetPartialSchema>
+
+// COMPUTE HOST ON SOURCE SET RELATION SCHEMA
+//------------------------------------------------------
+
+export type ComputeHostOnSourceSetRelations = {
+  sourceSet: SourceSetWithRelations;
+  computeHost: ComputeHostWithRelations;
+};
+
+export type ComputeHostOnSourceSetWithRelations = z.infer<typeof ComputeHostOnSourceSetSchema> & ComputeHostOnSourceSetRelations
+
+export const ComputeHostOnSourceSetWithRelationsSchema: z.ZodType<ComputeHostOnSourceSetWithRelations> = ComputeHostOnSourceSetSchema.merge(z.object({
+  sourceSet: z.lazy(() => SourceSetWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostWithRelationsSchema),
+}))
+
+// COMPUTE HOST ON SOURCE SET PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ComputeHostOnSourceSetPartialRelations = {
+  sourceSet?: SourceSetPartialWithRelations;
+  computeHost?: ComputeHostPartialWithRelations;
+};
+
+export type ComputeHostOnSourceSetPartialWithRelations = z.infer<typeof ComputeHostOnSourceSetPartialSchema> & ComputeHostOnSourceSetPartialRelations
+
+export const ComputeHostOnSourceSetPartialWithRelationsSchema: z.ZodType<ComputeHostOnSourceSetPartialWithRelations> = ComputeHostOnSourceSetPartialSchema.merge(z.object({
+  sourceSet: z.lazy(() => SourceSetPartialWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostPartialWithRelationsSchema),
+})).partial()
+
+export type ComputeHostOnSourceSetWithPartialRelations = z.infer<typeof ComputeHostOnSourceSetSchema> & ComputeHostOnSourceSetPartialRelations
+
+export const ComputeHostOnSourceSetWithPartialRelationsSchema: z.ZodType<ComputeHostOnSourceSetWithPartialRelations> = ComputeHostOnSourceSetSchema.merge(z.object({
+  sourceSet: z.lazy(() => SourceSetPartialWithRelationsSchema),
+  computeHost: z.lazy(() => ComputeHostPartialWithRelationsSchema),
 }).partial())
 
 /////////////////////////////////////////
@@ -1363,7 +1816,7 @@ export const SourceSchema = z.object({
   modelId: z.string(),
   hasDashboards: z.boolean(),
   inferenceEnabled: z.boolean(),
-  saelensConfig: NullableJsonValue.optional(),
+  saelensConfig: JsonValueSchema.nullable(),
   saelensRelease: z.string().nullable(),
   saelensSaeId: z.string().nullable(),
   hfRepoId: z.string().nullable(),
@@ -1397,7 +1850,7 @@ export type SourcePartial = z.infer<typeof SourcePartialSchema>
 //------------------------------------------------------
 
 export type SourceRelations = {
-  inferenceHosts: InferenceHostSourceOnSourceWithRelations[];
+  computeHosts: ComputeHostOnSourceWithRelations[];
   neurons: NeuronWithRelations[];
   defaultOfModel?: ModelWithRelations | null;
   set: SourceSetWithRelations;
@@ -1408,11 +1861,11 @@ export type SourceRelations = {
 };
 
 export type SourceWithRelations = Omit<z.infer<typeof SourceSchema>, "saelensConfig"> & {
-  saelensConfig?: NullableJsonInput;
+  saelensConfig?: JsonValueType | null;
 } & SourceRelations
 
 export const SourceWithRelationsSchema: z.ZodType<SourceWithRelations> = SourceSchema.merge(z.object({
-  inferenceHosts: z.lazy(() => InferenceHostSourceOnSourceWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourceWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelWithRelationsSchema).nullable(),
   set: z.lazy(() => SourceSetWithRelationsSchema),
@@ -1426,7 +1879,7 @@ export const SourceWithRelationsSchema: z.ZodType<SourceWithRelations> = SourceS
 //------------------------------------------------------
 
 export type SourcePartialRelations = {
-  inferenceHosts?: InferenceHostSourceOnSourcePartialWithRelations[];
+  computeHosts?: ComputeHostOnSourcePartialWithRelations[];
   neurons?: NeuronPartialWithRelations[];
   defaultOfModel?: ModelPartialWithRelations | null;
   set?: SourceSetPartialWithRelations;
@@ -1437,11 +1890,11 @@ export type SourcePartialRelations = {
 };
 
 export type SourcePartialWithRelations = Omit<z.infer<typeof SourcePartialSchema>, "saelensConfig"> & {
-  saelensConfig?: NullableJsonInput;
+  saelensConfig?: JsonValueType | null;
 } & SourcePartialRelations
 
 export const SourcePartialWithRelationsSchema: z.ZodType<SourcePartialWithRelations> = SourcePartialSchema.merge(z.object({
-  inferenceHosts: z.lazy(() => InferenceHostSourceOnSourcePartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourcePartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
   set: z.lazy(() => SourceSetPartialWithRelationsSchema),
@@ -1452,11 +1905,11 @@ export const SourcePartialWithRelationsSchema: z.ZodType<SourcePartialWithRelati
 })).partial()
 
 export type SourceWithPartialRelations = Omit<z.infer<typeof SourceSchema>, "saelensConfig"> & {
-  saelensConfig?: NullableJsonInput;
+  saelensConfig?: JsonValueType | null;
 } & SourcePartialRelations
 
 export const SourceWithPartialRelationsSchema: z.ZodType<SourceWithPartialRelations> = SourceSchema.merge(z.object({
-  inferenceHosts: z.lazy(() => InferenceHostSourceOnSourcePartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourcePartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
   set: z.lazy(() => SourceSetPartialWithRelationsSchema),
@@ -1494,6 +1947,7 @@ export const SourceSetSchema = z.object({
   showCorrelated: z.boolean(),
   showHeadAttribution: z.boolean(),
   showUmap: z.boolean(),
+  externalDashboardsUrl: z.string().nullable(),
   createdAt: z.coerce.date(),
 })
 
@@ -1516,7 +1970,7 @@ export type SourceSetRelations = {
   sources: SourceWithRelations[];
   neurons: NeuronWithRelations[];
   releases?: SourceReleaseWithRelations | null;
-  graphHostSources: GraphHostSourceOnSourceSetWithRelations[];
+  computeHosts: ComputeHostOnSourceSetWithRelations[];
   graphMetadata: GraphMetadataWithRelations[];
   defaultOfModel?: ModelWithRelations | null;
   defaultGraphModel?: ModelWithRelations | null;
@@ -1530,7 +1984,7 @@ export const SourceSetWithRelationsSchema: z.ZodType<SourceSetWithRelations> = S
   sources: z.lazy(() => SourceWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronWithRelationsSchema).array(),
   releases: z.lazy(() => SourceReleaseWithRelationsSchema).nullable(),
-  graphHostSources: z.lazy(() => GraphHostSourceOnSourceSetWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourceSetWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelWithRelationsSchema).nullable(),
   defaultGraphModel: z.lazy(() => ModelWithRelationsSchema).nullable(),
@@ -1545,7 +1999,7 @@ export type SourceSetPartialRelations = {
   sources?: SourcePartialWithRelations[];
   neurons?: NeuronPartialWithRelations[];
   releases?: SourceReleasePartialWithRelations | null;
-  graphHostSources?: GraphHostSourceOnSourceSetPartialWithRelations[];
+  computeHosts?: ComputeHostOnSourceSetPartialWithRelations[];
   graphMetadata?: GraphMetadataPartialWithRelations[];
   defaultOfModel?: ModelPartialWithRelations | null;
   defaultGraphModel?: ModelPartialWithRelations | null;
@@ -1559,7 +2013,7 @@ export const SourceSetPartialWithRelationsSchema: z.ZodType<SourceSetPartialWith
   sources: z.lazy(() => SourcePartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   releases: z.lazy(() => SourceReleasePartialWithRelationsSchema).nullable(),
-  graphHostSources: z.lazy(() => GraphHostSourceOnSourceSetPartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourceSetPartialWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
   defaultGraphModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
@@ -1573,7 +2027,7 @@ export const SourceSetWithPartialRelationsSchema: z.ZodType<SourceSetWithPartial
   sources: z.lazy(() => SourcePartialWithRelationsSchema).array(),
   neurons: z.lazy(() => NeuronPartialWithRelationsSchema).array(),
   releases: z.lazy(() => SourceReleasePartialWithRelationsSchema).nullable(),
-  graphHostSources: z.lazy(() => GraphHostSourceOnSourceSetPartialWithRelationsSchema).array(),
+  computeHosts: z.lazy(() => ComputeHostOnSourceSetPartialWithRelationsSchema).array(),
   graphMetadata: z.lazy(() => GraphMetadataPartialWithRelationsSchema).array(),
   defaultOfModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
   defaultGraphModel: z.lazy(() => ModelPartialWithRelationsSchema).nullable(),
@@ -1653,12 +2107,12 @@ export const SourceReleaseWithPartialRelationsSchema: z.ZodType<SourceReleaseWit
 /////////////////////////////////////////
 
 export const EvalSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   typeName: z.string(),
   modelId: z.string(),
   sourceId: z.string(),
-  output: InputJsonValue,
-  detailedMetrics: NullableJsonValue.optional(),
+  output: JsonValueSchema,
+  detailedMetrics: JsonValueSchema.nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
@@ -1683,7 +2137,7 @@ export type EvalRelations = {
 };
 
 export type EvalWithRelations = Omit<z.infer<typeof EvalSchema>, "detailedMetrics"> & {
-  detailedMetrics?: NullableJsonInput;
+  detailedMetrics?: JsonValueType | null;
 } & EvalRelations
 
 export const EvalWithRelationsSchema: z.ZodType<EvalWithRelations> = EvalSchema.merge(z.object({
@@ -1702,7 +2156,7 @@ export type EvalPartialRelations = {
 };
 
 export type EvalPartialWithRelations = Omit<z.infer<typeof EvalPartialSchema>, "detailedMetrics"> & {
-  detailedMetrics?: NullableJsonInput;
+  detailedMetrics?: JsonValueType | null;
 } & EvalPartialRelations
 
 export const EvalPartialWithRelationsSchema: z.ZodType<EvalPartialWithRelations> = EvalPartialSchema.merge(z.object({
@@ -1712,7 +2166,7 @@ export const EvalPartialWithRelationsSchema: z.ZodType<EvalPartialWithRelations>
 })).partial()
 
 export type EvalWithPartialRelations = Omit<z.infer<typeof EvalSchema>, "detailedMetrics"> & {
-  detailedMetrics?: NullableJsonInput;
+  detailedMetrics?: JsonValueType | null;
 } & EvalPartialRelations
 
 export const EvalWithPartialRelationsSchema: z.ZodType<EvalWithPartialRelations> = EvalSchema.merge(z.object({
@@ -1730,7 +2184,7 @@ export const EvalTypeSchema = z.object({
   displayName: z.string(),
   description: z.string(),
   longerDescription: z.string(),
-  outputSchema: InputJsonValue,
+  outputSchema: JsonValueSchema,
   featured: z.boolean(),
   url: z.string().nullable(),
   createdAt: z.coerce.date(),
@@ -1843,6 +2297,7 @@ export type NeuronRelations = {
   creator?: UserWithRelations | null;
   activations: ActivationWithRelations[];
   explanations: ExplanationWithRelations[];
+  tokenLists: NeuronTokenListWithRelations[];
   comments: CommentWithRelations[];
   bookmarks: BookmarkWithRelations[];
   model: ModelWithRelations;
@@ -1858,6 +2313,7 @@ export const NeuronWithRelationsSchema: z.ZodType<NeuronWithRelations> = NeuronS
   creator: z.lazy(() => UserWithRelationsSchema).nullable(),
   activations: z.lazy(() => ActivationWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListWithRelationsSchema).array(),
   comments: z.lazy(() => CommentWithRelationsSchema).array(),
   bookmarks: z.lazy(() => BookmarkWithRelationsSchema).array(),
   model: z.lazy(() => ModelWithRelationsSchema),
@@ -1874,6 +2330,7 @@ export type NeuronPartialRelations = {
   creator?: UserPartialWithRelations | null;
   activations?: ActivationPartialWithRelations[];
   explanations?: ExplanationPartialWithRelations[];
+  tokenLists?: NeuronTokenListPartialWithRelations[];
   comments?: CommentPartialWithRelations[];
   bookmarks?: BookmarkPartialWithRelations[];
   model?: ModelPartialWithRelations;
@@ -1889,6 +2346,7 @@ export const NeuronPartialWithRelationsSchema: z.ZodType<NeuronPartialWithRelati
   creator: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
   activations: z.lazy(() => ActivationPartialWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
   comments: z.lazy(() => CommentPartialWithRelationsSchema).array(),
   bookmarks: z.lazy(() => BookmarkPartialWithRelationsSchema).array(),
   model: z.lazy(() => ModelPartialWithRelationsSchema),
@@ -1904,6 +2362,7 @@ export const NeuronWithPartialRelationsSchema: z.ZodType<NeuronWithPartialRelati
   creator: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
   activations: z.lazy(() => ActivationPartialWithRelationsSchema).array(),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
   comments: z.lazy(() => CommentPartialWithRelationsSchema).array(),
   bookmarks: z.lazy(() => BookmarkPartialWithRelationsSchema).array(),
   model: z.lazy(() => ModelPartialWithRelationsSchema),
@@ -1915,7 +2374,9 @@ export const NeuronWithPartialRelationsSchema: z.ZodType<NeuronWithPartialRelati
 /////////////////////////////////////////
 
 export const ExplanationSchema = z.object({
-  id: z.string().cuid(),
+  pole: ExplanationPoleSchema.nullable(),
+  aspect: ExplanationAspectSchema.nullable(),
+  id: z.cuid(),
   modelId: z.string(),
   layer: z.string(),
   index: z.string(),
@@ -1931,6 +2392,11 @@ export const ExplanationSchema = z.object({
   umap_log_feature_sparsity: z.number().nullable(),
   typeName: z.string().nullable(),
   explanationModelName: z.string().nullable(),
+  steerStrength: z.number().nullable(),
+  sourceUrl: z.string().nullable(),
+  contributorName: z.string().nullable(),
+  contributorUrl: z.string().nullable(),
+  metadata: JsonValueSchema.nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
@@ -1960,7 +2426,9 @@ export type ExplanationRelations = {
   activationsV1: ExplanationActivationV1WithRelations[];
 };
 
-export type ExplanationWithRelations = z.infer<typeof ExplanationSchema> & ExplanationRelations
+export type ExplanationWithRelations = Omit<z.infer<typeof ExplanationSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & ExplanationRelations
 
 export const ExplanationWithRelationsSchema: z.ZodType<ExplanationWithRelations> = ExplanationSchema.merge(z.object({
   author: z.lazy(() => UserWithRelationsSchema),
@@ -1989,7 +2457,9 @@ export type ExplanationPartialRelations = {
   activationsV1?: ExplanationActivationV1PartialWithRelations[];
 };
 
-export type ExplanationPartialWithRelations = z.infer<typeof ExplanationPartialSchema> & ExplanationPartialRelations
+export type ExplanationPartialWithRelations = Omit<z.infer<typeof ExplanationPartialSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & ExplanationPartialRelations
 
 export const ExplanationPartialWithRelationsSchema: z.ZodType<ExplanationPartialWithRelations> = ExplanationPartialSchema.merge(z.object({
   author: z.lazy(() => UserPartialWithRelationsSchema),
@@ -2003,7 +2473,9 @@ export const ExplanationPartialWithRelationsSchema: z.ZodType<ExplanationPartial
   activationsV1: z.lazy(() => ExplanationActivationV1PartialWithRelationsSchema).array(),
 })).partial()
 
-export type ExplanationWithPartialRelations = z.infer<typeof ExplanationSchema> & ExplanationPartialRelations
+export type ExplanationWithPartialRelations = Omit<z.infer<typeof ExplanationSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & ExplanationPartialRelations
 
 export const ExplanationWithPartialRelationsSchema: z.ZodType<ExplanationWithPartialRelations> = ExplanationSchema.merge(z.object({
   author: z.lazy(() => UserPartialWithRelationsSchema),
@@ -2022,7 +2494,7 @@ export const ExplanationWithPartialRelationsSchema: z.ZodType<ExplanationWithPar
 /////////////////////////////////////////
 
 export const ExplanationModelSettingsSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   temperature: z.number().nullable(),
   maxTokens: z.number().int().nullable(),
   topP: z.number().nullable(),
@@ -2144,6 +2616,9 @@ export const ExplanationTypeSchema = z.object({
   url: z.string().nullable(),
   creatorName: z.string(),
   creatorId: z.string(),
+  license: z.string().nullable(),
+  licenseUrl: z.string().nullable(),
+  citation: z.string().nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 })
@@ -2165,6 +2640,7 @@ export type ExplanationTypeRelations = {
   explainerModelSettings?: ExplanationModelSettingsWithRelations | null;
   creator: UserWithRelations;
   explanations: ExplanationWithRelations[];
+  tokenLists: NeuronTokenListWithRelations[];
 };
 
 export type ExplanationTypeWithRelations = z.infer<typeof ExplanationTypeSchema> & ExplanationTypeRelations
@@ -2173,6 +2649,7 @@ export const ExplanationTypeWithRelationsSchema: z.ZodType<ExplanationTypeWithRe
   explainerModelSettings: z.lazy(() => ExplanationModelSettingsWithRelationsSchema).nullable(),
   creator: z.lazy(() => UserWithRelationsSchema),
   explanations: z.lazy(() => ExplanationWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListWithRelationsSchema).array(),
 }))
 
 // EXPLANATION TYPE PARTIAL RELATION SCHEMA
@@ -2182,6 +2659,7 @@ export type ExplanationTypePartialRelations = {
   explainerModelSettings?: ExplanationModelSettingsPartialWithRelations | null;
   creator?: UserPartialWithRelations;
   explanations?: ExplanationPartialWithRelations[];
+  tokenLists?: NeuronTokenListPartialWithRelations[];
 };
 
 export type ExplanationTypePartialWithRelations = z.infer<typeof ExplanationTypePartialSchema> & ExplanationTypePartialRelations
@@ -2190,6 +2668,7 @@ export const ExplanationTypePartialWithRelationsSchema: z.ZodType<ExplanationTyp
   explainerModelSettings: z.lazy(() => ExplanationModelSettingsPartialWithRelationsSchema).nullable(),
   creator: z.lazy(() => UserPartialWithRelationsSchema),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
 })).partial()
 
 export type ExplanationTypeWithPartialRelations = z.infer<typeof ExplanationTypeSchema> & ExplanationTypePartialRelations
@@ -2198,6 +2677,86 @@ export const ExplanationTypeWithPartialRelationsSchema: z.ZodType<ExplanationTyp
   explainerModelSettings: z.lazy(() => ExplanationModelSettingsPartialWithRelationsSchema).nullable(),
   creator: z.lazy(() => UserPartialWithRelationsSchema),
   explanations: z.lazy(() => ExplanationPartialWithRelationsSchema).array(),
+  tokenLists: z.lazy(() => NeuronTokenListPartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// NEURON TOKEN LIST SCHEMA
+/////////////////////////////////////////
+
+export const NeuronTokenListSchema = z.object({
+  pole: ExplanationPoleSchema,
+  aspect: ExplanationAspectSchema,
+  id: z.cuid(),
+  modelId: z.string(),
+  layer: z.string(),
+  index: z.string(),
+  typeName: z.string(),
+  creatorId: z.string(),
+  name: z.string(),
+  tokens: z.string().array(),
+  values: z.number().array(),
+  metadata: JsonValueSchema.nullable(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+})
+
+export type NeuronTokenList = z.infer<typeof NeuronTokenListSchema>
+
+/////////////////////////////////////////
+// NEURON TOKEN LIST PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const NeuronTokenListPartialSchema = NeuronTokenListSchema.partial()
+
+export type NeuronTokenListPartial = z.infer<typeof NeuronTokenListPartialSchema>
+
+// NEURON TOKEN LIST RELATION SCHEMA
+//------------------------------------------------------
+
+export type NeuronTokenListRelations = {
+  neuron: NeuronWithRelations;
+  type: ExplanationTypeWithRelations;
+  creator: UserWithRelations;
+};
+
+export type NeuronTokenListWithRelations = Omit<z.infer<typeof NeuronTokenListSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & NeuronTokenListRelations
+
+export const NeuronTokenListWithRelationsSchema: z.ZodType<NeuronTokenListWithRelations> = NeuronTokenListSchema.merge(z.object({
+  neuron: z.lazy(() => NeuronWithRelationsSchema),
+  type: z.lazy(() => ExplanationTypeWithRelationsSchema),
+  creator: z.lazy(() => UserWithRelationsSchema),
+}))
+
+// NEURON TOKEN LIST PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type NeuronTokenListPartialRelations = {
+  neuron?: NeuronPartialWithRelations;
+  type?: ExplanationTypePartialWithRelations;
+  creator?: UserPartialWithRelations;
+};
+
+export type NeuronTokenListPartialWithRelations = Omit<z.infer<typeof NeuronTokenListPartialSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & NeuronTokenListPartialRelations
+
+export const NeuronTokenListPartialWithRelationsSchema: z.ZodType<NeuronTokenListPartialWithRelations> = NeuronTokenListPartialSchema.merge(z.object({
+  neuron: z.lazy(() => NeuronPartialWithRelationsSchema),
+  type: z.lazy(() => ExplanationTypePartialWithRelationsSchema),
+  creator: z.lazy(() => UserPartialWithRelationsSchema),
+})).partial()
+
+export type NeuronTokenListWithPartialRelations = Omit<z.infer<typeof NeuronTokenListSchema>, "metadata"> & {
+  metadata?: JsonValueType | null;
+} & NeuronTokenListPartialRelations
+
+export const NeuronTokenListWithPartialRelationsSchema: z.ZodType<NeuronTokenListWithPartialRelations> = NeuronTokenListSchema.merge(z.object({
+  neuron: z.lazy(() => NeuronPartialWithRelationsSchema),
+  type: z.lazy(() => ExplanationTypePartialWithRelationsSchema),
+  creator: z.lazy(() => UserPartialWithRelationsSchema),
 }).partial())
 
 /////////////////////////////////////////
@@ -2205,7 +2764,7 @@ export const ExplanationTypeWithPartialRelationsSchema: z.ZodType<ExplanationTyp
 /////////////////////////////////////////
 
 export const ExplanationScoreSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   initiatedByUserId: z.string(),
   value: z.number(),
   explanationId: z.string(),
@@ -2402,7 +2961,7 @@ export const ExplanationScoreModelWithPartialRelationsSchema: z.ZodType<Explanat
 /////////////////////////////////////////
 
 export const ExplanationActivationV1Schema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   explanationId: z.string(),
   activationId: z.string(),
   expectedValues: z.number().array(),
@@ -2470,7 +3029,7 @@ export const ExplanationActivationV1WithPartialRelationsSchema: z.ZodType<Explan
 /////////////////////////////////////////
 
 export const VoteSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   voterId: z.string(),
   reason: z.string().nullable(),
   points: z.number().int(),
@@ -2531,7 +3090,7 @@ export const VoteWithPartialRelationsSchema: z.ZodType<VoteWithPartialRelations>
 /////////////////////////////////////////
 
 export const ActivationSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   tokens: z.string().array(),
   dataIndex: z.string().nullable(),
   index: z.string(),
@@ -2545,6 +3104,9 @@ export const ActivationSchema = z.object({
   dfaValues: z.number().array(),
   dfaTargetIndex: z.number().int().nullable(),
   dfaMaxValue: z.number().nullable(),
+  zQIndices: z.number().int().array(),
+  zKIndices: z.number().int().array(),
+  zValues: z.number().array(),
   creatorId: z.string(),
   createdAt: z.coerce.date(),
   lossValues: z.number().array(),
@@ -2622,7 +3184,7 @@ export const ActivationWithPartialRelationsSchema: z.ZodType<ActivationWithParti
 /////////////////////////////////////////
 
 export const CommentSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   modelId: z.string(),
   layer: z.string(),
   index: z.string(),
@@ -2683,7 +3245,7 @@ export const CommentWithPartialRelationsSchema: z.ZodType<CommentWithPartialRela
 /////////////////////////////////////////
 
 export const BookmarkSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   modelId: z.string(),
   layer: z.string(),
   index: z.string(),
@@ -2743,7 +3305,7 @@ export const BookmarkWithPartialRelationsSchema: z.ZodType<BookmarkWithPartialRe
 /////////////////////////////////////////
 
 export const SavedSearchSchema = z.object({
-  id: z.string().cuid(),
+  id: z.cuid(),
   query: z.string(),
   tokens: z.string().array(),
   modelId: z.string(),
@@ -2933,7 +3495,7 @@ export const SteerOutputToNeuronWithPartialRelationsSchema: z.ZodType<SteerOutpu
 
 export const SteerOutputSchema = z.object({
   type: SteerOutputTypeSchema,
-  id: z.string().cuid(),
+  id: z.cuid(),
   modelId: z.string(),
   steerSpecialTokens: z.boolean(),
   inputText: z.string(),
@@ -2945,6 +3507,7 @@ export const SteerOutputSchema = z.object({
   temperature: z.number(),
   numTokens: z.number().int(),
   freqPenalty: z.number(),
+  presencePenalty: z.number(),
   seed: z.number(),
   strengthMultiplier: z.number(),
   steerMethod: z.string(),
@@ -3017,4 +3580,1015 @@ export const SteerOutputWithPartialRelationsSchema: z.ZodType<SteerOutputWithPar
   creator: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
   connectedDefaultOutput: z.lazy(() => SteerOutputPartialWithRelationsSchema).nullable(),
   connectedSteerOutputs: z.lazy(() => SteerOutputPartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// PROBLEM NODE SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodeSchema = z.object({
+  nodeTypes: ProblemNodeTypeSchema.array(),
+  approvalState: ProblemNodeApprovalStateSchema,
+  id: z.number().int(),
+  parentId: z.number().int().nullable(),
+  title: z.string().nullable(),
+  description: z.string().nullable(),
+  author: z.string().nullable(),
+  mainUrl: z.string().nullable(),
+  additionalUrls: z.string().array(),
+  applicationTags: z.string().array(),
+  approverId: z.string().nullable(),
+  createdById: z.string(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+})
+
+export type ProblemNode = z.infer<typeof ProblemNodeSchema>
+
+/////////////////////////////////////////
+// PROBLEM NODE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodePartialSchema = ProblemNodeSchema.partial()
+
+export type ProblemNodePartial = z.infer<typeof ProblemNodePartialSchema>
+
+// PROBLEM NODE RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodeRelations = {
+  parent?: ProblemNodeWithRelations | null;
+  children: ProblemNodeWithRelations[];
+  approver?: UserWithRelations | null;
+  createdBy: UserWithRelations;
+  comments: ProblemNodeCommentWithRelations[];
+  logs: ProblemNodeLogWithRelations[];
+  edgesAsSource: ProblemEdgeWithRelations[];
+  edgesAsTarget: ProblemEdgeWithRelations[];
+};
+
+export type ProblemNodeWithRelations = z.infer<typeof ProblemNodeSchema> & ProblemNodeRelations
+
+export const ProblemNodeWithRelationsSchema: z.ZodType<ProblemNodeWithRelations> = ProblemNodeSchema.merge(z.object({
+  parent: z.lazy(() => ProblemNodeWithRelationsSchema).nullable(),
+  children: z.lazy(() => ProblemNodeWithRelationsSchema).array(),
+  approver: z.lazy(() => UserWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserWithRelationsSchema),
+  comments: z.lazy(() => ProblemNodeCommentWithRelationsSchema).array(),
+  logs: z.lazy(() => ProblemNodeLogWithRelationsSchema).array(),
+  edgesAsSource: z.lazy(() => ProblemEdgeWithRelationsSchema).array(),
+  edgesAsTarget: z.lazy(() => ProblemEdgeWithRelationsSchema).array(),
+}))
+
+// PROBLEM NODE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodePartialRelations = {
+  parent?: ProblemNodePartialWithRelations | null;
+  children?: ProblemNodePartialWithRelations[];
+  approver?: UserPartialWithRelations | null;
+  createdBy?: UserPartialWithRelations;
+  comments?: ProblemNodeCommentPartialWithRelations[];
+  logs?: ProblemNodeLogPartialWithRelations[];
+  edgesAsSource?: ProblemEdgePartialWithRelations[];
+  edgesAsTarget?: ProblemEdgePartialWithRelations[];
+};
+
+export type ProblemNodePartialWithRelations = z.infer<typeof ProblemNodePartialSchema> & ProblemNodePartialRelations
+
+export const ProblemNodePartialWithRelationsSchema: z.ZodType<ProblemNodePartialWithRelations> = ProblemNodePartialSchema.merge(z.object({
+  parent: z.lazy(() => ProblemNodePartialWithRelationsSchema).nullable(),
+  children: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  approver: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserPartialWithRelationsSchema),
+  comments: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  logs: z.lazy(() => ProblemNodeLogPartialWithRelationsSchema).array(),
+  edgesAsSource: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  edgesAsTarget: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+})).partial()
+
+export type ProblemNodeWithPartialRelations = z.infer<typeof ProblemNodeSchema> & ProblemNodePartialRelations
+
+export const ProblemNodeWithPartialRelationsSchema: z.ZodType<ProblemNodeWithPartialRelations> = ProblemNodeSchema.merge(z.object({
+  parent: z.lazy(() => ProblemNodePartialWithRelationsSchema).nullable(),
+  children: z.lazy(() => ProblemNodePartialWithRelationsSchema).array(),
+  approver: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserPartialWithRelationsSchema),
+  comments: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  logs: z.lazy(() => ProblemNodeLogPartialWithRelationsSchema).array(),
+  edgesAsSource: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+  edgesAsTarget: z.lazy(() => ProblemEdgePartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// PROBLEM EDGE SCHEMA
+/////////////////////////////////////////
+
+export const ProblemEdgeSchema = z.object({
+  type: ProblemEdgeTypeSchema,
+  approvalState: ProblemNodeApprovalStateSchema,
+  id: z.cuid(),
+  sourceNodeId: z.number().int(),
+  targetNodeId: z.number().int(),
+  approverId: z.string().nullable(),
+  createdById: z.string(),
+  createdAt: z.coerce.date(),
+})
+
+export type ProblemEdge = z.infer<typeof ProblemEdgeSchema>
+
+/////////////////////////////////////////
+// PROBLEM EDGE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProblemEdgePartialSchema = ProblemEdgeSchema.partial()
+
+export type ProblemEdgePartial = z.infer<typeof ProblemEdgePartialSchema>
+
+// PROBLEM EDGE RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemEdgeRelations = {
+  sourceNode: ProblemNodeWithRelations;
+  targetNode: ProblemNodeWithRelations;
+  approver?: UserWithRelations | null;
+  createdBy: UserWithRelations;
+};
+
+export type ProblemEdgeWithRelations = z.infer<typeof ProblemEdgeSchema> & ProblemEdgeRelations
+
+export const ProblemEdgeWithRelationsSchema: z.ZodType<ProblemEdgeWithRelations> = ProblemEdgeSchema.merge(z.object({
+  sourceNode: z.lazy(() => ProblemNodeWithRelationsSchema),
+  targetNode: z.lazy(() => ProblemNodeWithRelationsSchema),
+  approver: z.lazy(() => UserWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserWithRelationsSchema),
+}))
+
+// PROBLEM EDGE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemEdgePartialRelations = {
+  sourceNode?: ProblemNodePartialWithRelations;
+  targetNode?: ProblemNodePartialWithRelations;
+  approver?: UserPartialWithRelations | null;
+  createdBy?: UserPartialWithRelations;
+};
+
+export type ProblemEdgePartialWithRelations = z.infer<typeof ProblemEdgePartialSchema> & ProblemEdgePartialRelations
+
+export const ProblemEdgePartialWithRelationsSchema: z.ZodType<ProblemEdgePartialWithRelations> = ProblemEdgePartialSchema.merge(z.object({
+  sourceNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  targetNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  approver: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserPartialWithRelationsSchema),
+})).partial()
+
+export type ProblemEdgeWithPartialRelations = z.infer<typeof ProblemEdgeSchema> & ProblemEdgePartialRelations
+
+export const ProblemEdgeWithPartialRelationsSchema: z.ZodType<ProblemEdgeWithPartialRelations> = ProblemEdgeSchema.merge(z.object({
+  sourceNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  targetNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  approver: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  createdBy: z.lazy(() => UserPartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// PROBLEM NODE COMMENT SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodeCommentSchema = z.object({
+  id: z.cuid(),
+  problemNodeId: z.number().int(),
+  parentCommentId: z.string().nullable(),
+  text: z.string(),
+  userId: z.string(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+})
+
+export type ProblemNodeComment = z.infer<typeof ProblemNodeCommentSchema>
+
+/////////////////////////////////////////
+// PROBLEM NODE COMMENT PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodeCommentPartialSchema = ProblemNodeCommentSchema.partial()
+
+export type ProblemNodeCommentPartial = z.infer<typeof ProblemNodeCommentPartialSchema>
+
+// PROBLEM NODE COMMENT RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodeCommentRelations = {
+  problemNode: ProblemNodeWithRelations;
+  parentComment?: ProblemNodeCommentWithRelations | null;
+  replies: ProblemNodeCommentWithRelations[];
+  user: UserWithRelations;
+};
+
+export type ProblemNodeCommentWithRelations = z.infer<typeof ProblemNodeCommentSchema> & ProblemNodeCommentRelations
+
+export const ProblemNodeCommentWithRelationsSchema: z.ZodType<ProblemNodeCommentWithRelations> = ProblemNodeCommentSchema.merge(z.object({
+  problemNode: z.lazy(() => ProblemNodeWithRelationsSchema),
+  parentComment: z.lazy(() => ProblemNodeCommentWithRelationsSchema).nullable(),
+  replies: z.lazy(() => ProblemNodeCommentWithRelationsSchema).array(),
+  user: z.lazy(() => UserWithRelationsSchema),
+}))
+
+// PROBLEM NODE COMMENT PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodeCommentPartialRelations = {
+  problemNode?: ProblemNodePartialWithRelations;
+  parentComment?: ProblemNodeCommentPartialWithRelations | null;
+  replies?: ProblemNodeCommentPartialWithRelations[];
+  user?: UserPartialWithRelations;
+};
+
+export type ProblemNodeCommentPartialWithRelations = z.infer<typeof ProblemNodeCommentPartialSchema> & ProblemNodeCommentPartialRelations
+
+export const ProblemNodeCommentPartialWithRelationsSchema: z.ZodType<ProblemNodeCommentPartialWithRelations> = ProblemNodeCommentPartialSchema.merge(z.object({
+  problemNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  parentComment: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).nullable(),
+  replies: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+})).partial()
+
+export type ProblemNodeCommentWithPartialRelations = z.infer<typeof ProblemNodeCommentSchema> & ProblemNodeCommentPartialRelations
+
+export const ProblemNodeCommentWithPartialRelationsSchema: z.ZodType<ProblemNodeCommentWithPartialRelations> = ProblemNodeCommentSchema.merge(z.object({
+  problemNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+  parentComment: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).nullable(),
+  replies: z.lazy(() => ProblemNodeCommentPartialWithRelationsSchema).array(),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// PROBLEM NODE LOG SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodeLogSchema = z.object({
+  id: z.cuid(),
+  timestamp: z.coerce.date(),
+  userId: z.string(),
+  problemNodeId: z.number().int(),
+  action: z.string(),
+  details: z.string().nullable(),
+})
+
+export type ProblemNodeLog = z.infer<typeof ProblemNodeLogSchema>
+
+/////////////////////////////////////////
+// PROBLEM NODE LOG PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProblemNodeLogPartialSchema = ProblemNodeLogSchema.partial()
+
+export type ProblemNodeLogPartial = z.infer<typeof ProblemNodeLogPartialSchema>
+
+// PROBLEM NODE LOG RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodeLogRelations = {
+  user: UserWithRelations;
+  problemNode: ProblemNodeWithRelations;
+};
+
+export type ProblemNodeLogWithRelations = z.infer<typeof ProblemNodeLogSchema> & ProblemNodeLogRelations
+
+export const ProblemNodeLogWithRelationsSchema: z.ZodType<ProblemNodeLogWithRelations> = ProblemNodeLogSchema.merge(z.object({
+  user: z.lazy(() => UserWithRelationsSchema),
+  problemNode: z.lazy(() => ProblemNodeWithRelationsSchema),
+}))
+
+// PROBLEM NODE LOG PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProblemNodeLogPartialRelations = {
+  user?: UserPartialWithRelations;
+  problemNode?: ProblemNodePartialWithRelations;
+};
+
+export type ProblemNodeLogPartialWithRelations = z.infer<typeof ProblemNodeLogPartialSchema> & ProblemNodeLogPartialRelations
+
+export const ProblemNodeLogPartialWithRelationsSchema: z.ZodType<ProblemNodeLogPartialWithRelations> = ProblemNodeLogPartialSchema.merge(z.object({
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  problemNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+})).partial()
+
+export type ProblemNodeLogWithPartialRelations = z.infer<typeof ProblemNodeLogSchema> & ProblemNodeLogPartialRelations
+
+export const ProblemNodeLogWithPartialRelationsSchema: z.ZodType<ProblemNodeLogWithPartialRelations> = ProblemNodeLogSchema.merge(z.object({
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  problemNode: z.lazy(() => ProblemNodePartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// NLA SOURCE SCHEMA
+/////////////////////////////////////////
+
+export const NlaSourceSchema = z.object({
+  id: z.string(),
+  modelId: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  url: z.string(),
+  author: z.string(),
+  av: z.string(),
+  ar: z.string(),
+  layerNum: z.number().int(),
+  norm: z.number(),
+  createdAt: z.coerce.date(),
+})
+
+export type NlaSource = z.infer<typeof NlaSourceSchema>
+
+/////////////////////////////////////////
+// NLA SOURCE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const NlaSourcePartialSchema = NlaSourceSchema.partial()
+
+export type NlaSourcePartial = z.infer<typeof NlaSourcePartialSchema>
+
+// NLA SOURCE RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaSourceRelations = {
+  model: ModelWithRelations;
+  computeHosts: ComputeHostWithRelations[];
+  cachedEntries: NlaExplainCacheWithRelations[];
+};
+
+export type NlaSourceWithRelations = z.infer<typeof NlaSourceSchema> & NlaSourceRelations
+
+export const NlaSourceWithRelationsSchema: z.ZodType<NlaSourceWithRelations> = NlaSourceSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  computeHosts: z.lazy(() => ComputeHostWithRelationsSchema).array(),
+  cachedEntries: z.lazy(() => NlaExplainCacheWithRelationsSchema).array(),
+}))
+
+// NLA SOURCE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaSourcePartialRelations = {
+  model?: ModelPartialWithRelations;
+  computeHosts?: ComputeHostPartialWithRelations[];
+  cachedEntries?: NlaExplainCachePartialWithRelations[];
+};
+
+export type NlaSourcePartialWithRelations = z.infer<typeof NlaSourcePartialSchema> & NlaSourcePartialRelations
+
+export const NlaSourcePartialWithRelationsSchema: z.ZodType<NlaSourcePartialWithRelations> = NlaSourcePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  computeHosts: z.lazy(() => ComputeHostPartialWithRelationsSchema).array(),
+  cachedEntries: z.lazy(() => NlaExplainCachePartialWithRelationsSchema).array(),
+})).partial()
+
+export type NlaSourceWithPartialRelations = z.infer<typeof NlaSourceSchema> & NlaSourcePartialRelations
+
+export const NlaSourceWithPartialRelationsSchema: z.ZodType<NlaSourceWithPartialRelations> = NlaSourceSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  computeHosts: z.lazy(() => ComputeHostPartialWithRelationsSchema).array(),
+  cachedEntries: z.lazy(() => NlaExplainCachePartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// NLA EXPLAIN CACHE SCHEMA
+/////////////////////////////////////////
+
+export const NlaExplainCacheSchema = z.object({
+  id: z.cuid(),
+  text: z.string(),
+  /**
+   * SHA-256 hex of `text` (UTF-8); used in the unique key so btree stays under Postgres row-size limits.
+   */
+  textHash: z.string(),
+  numCompletionTokens: z.number().int(),
+  temperature: z.number(),
+  modelId: z.string(),
+  nlaSourceId: z.string(),
+  sortedPositions: z.number().int().array(),
+  tokens: z.string().array(),
+  resultJson: z.string(),
+  createdAt: z.coerce.date(),
+})
+
+export type NlaExplainCache = z.infer<typeof NlaExplainCacheSchema>
+
+/////////////////////////////////////////
+// NLA EXPLAIN CACHE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const NlaExplainCachePartialSchema = NlaExplainCacheSchema.partial()
+
+export type NlaExplainCachePartial = z.infer<typeof NlaExplainCachePartialSchema>
+
+// NLA EXPLAIN CACHE RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaExplainCacheRelations = {
+  model: ModelWithRelations;
+  nlaSource: NlaSourceWithRelations;
+  explainShares: NlaExplainShareWithRelations[];
+};
+
+export type NlaExplainCacheWithRelations = z.infer<typeof NlaExplainCacheSchema> & NlaExplainCacheRelations
+
+export const NlaExplainCacheWithRelationsSchema: z.ZodType<NlaExplainCacheWithRelations> = NlaExplainCacheSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  nlaSource: z.lazy(() => NlaSourceWithRelationsSchema),
+  explainShares: z.lazy(() => NlaExplainShareWithRelationsSchema).array(),
+}))
+
+// NLA EXPLAIN CACHE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaExplainCachePartialRelations = {
+  model?: ModelPartialWithRelations;
+  nlaSource?: NlaSourcePartialWithRelations;
+  explainShares?: NlaExplainSharePartialWithRelations[];
+};
+
+export type NlaExplainCachePartialWithRelations = z.infer<typeof NlaExplainCachePartialSchema> & NlaExplainCachePartialRelations
+
+export const NlaExplainCachePartialWithRelationsSchema: z.ZodType<NlaExplainCachePartialWithRelations> = NlaExplainCachePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  nlaSource: z.lazy(() => NlaSourcePartialWithRelationsSchema),
+  explainShares: z.lazy(() => NlaExplainSharePartialWithRelationsSchema).array(),
+})).partial()
+
+export type NlaExplainCacheWithPartialRelations = z.infer<typeof NlaExplainCacheSchema> & NlaExplainCachePartialRelations
+
+export const NlaExplainCacheWithPartialRelationsSchema: z.ZodType<NlaExplainCacheWithPartialRelations> = NlaExplainCacheSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  nlaSource: z.lazy(() => NlaSourcePartialWithRelationsSchema),
+  explainShares: z.lazy(() => NlaExplainSharePartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// NLA EXPLAIN SHARE SCHEMA
+/////////////////////////////////////////
+
+export const NlaExplainShareSchema = z.object({
+  id: z.cuid(),
+  cacheId: z.string(),
+  position: z.number().int().nullable(),
+  paragraph: z.number().int().nullable(),
+  highlightStart: z.number().int().nullable(),
+  highlightEnd: z.number().int().nullable(),
+  comment: z.string(),
+  featured: z.boolean(),
+  featuredDisplayName: z.string().nullable(),
+  createdAt: z.coerce.date(),
+})
+
+export type NlaExplainShare = z.infer<typeof NlaExplainShareSchema>
+
+/////////////////////////////////////////
+// NLA EXPLAIN SHARE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const NlaExplainSharePartialSchema = NlaExplainShareSchema.partial()
+
+export type NlaExplainSharePartial = z.infer<typeof NlaExplainSharePartialSchema>
+
+// NLA EXPLAIN SHARE RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaExplainShareRelations = {
+  cache: NlaExplainCacheWithRelations;
+};
+
+export type NlaExplainShareWithRelations = z.infer<typeof NlaExplainShareSchema> & NlaExplainShareRelations
+
+export const NlaExplainShareWithRelationsSchema: z.ZodType<NlaExplainShareWithRelations> = NlaExplainShareSchema.merge(z.object({
+  cache: z.lazy(() => NlaExplainCacheWithRelationsSchema),
+}))
+
+// NLA EXPLAIN SHARE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type NlaExplainSharePartialRelations = {
+  cache?: NlaExplainCachePartialWithRelations;
+};
+
+export type NlaExplainSharePartialWithRelations = z.infer<typeof NlaExplainSharePartialSchema> & NlaExplainSharePartialRelations
+
+export const NlaExplainSharePartialWithRelationsSchema: z.ZodType<NlaExplainSharePartialWithRelations> = NlaExplainSharePartialSchema.merge(z.object({
+  cache: z.lazy(() => NlaExplainCachePartialWithRelationsSchema),
+})).partial()
+
+export type NlaExplainShareWithPartialRelations = z.infer<typeof NlaExplainShareSchema> & NlaExplainSharePartialRelations
+
+export const NlaExplainShareWithPartialRelationsSchema: z.ZodType<NlaExplainShareWithPartialRelations> = NlaExplainShareSchema.merge(z.object({
+  cache: z.lazy(() => NlaExplainCachePartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// SAMPLE DATASET SCHEMA
+/////////////////////////////////////////
+
+export const SampleDatasetSchema = z.object({
+  id: z.cuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  url: z.string().nullable(),
+  createdByUserId: z.string(),
+  createdAt: z.coerce.date(),
+})
+
+export type SampleDataset = z.infer<typeof SampleDatasetSchema>
+
+/////////////////////////////////////////
+// SAMPLE DATASET PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const SampleDatasetPartialSchema = SampleDatasetSchema.partial()
+
+export type SampleDatasetPartial = z.infer<typeof SampleDatasetPartialSchema>
+
+// SAMPLE DATASET RELATION SCHEMA
+//------------------------------------------------------
+
+export type SampleDatasetRelations = {
+  samples: SampleWithRelations[];
+};
+
+export type SampleDatasetWithRelations = z.infer<typeof SampleDatasetSchema> & SampleDatasetRelations
+
+export const SampleDatasetWithRelationsSchema: z.ZodType<SampleDatasetWithRelations> = SampleDatasetSchema.merge(z.object({
+  samples: z.lazy(() => SampleWithRelationsSchema).array(),
+}))
+
+// SAMPLE DATASET PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type SampleDatasetPartialRelations = {
+  samples?: SamplePartialWithRelations[];
+};
+
+export type SampleDatasetPartialWithRelations = z.infer<typeof SampleDatasetPartialSchema> & SampleDatasetPartialRelations
+
+export const SampleDatasetPartialWithRelationsSchema: z.ZodType<SampleDatasetPartialWithRelations> = SampleDatasetPartialSchema.merge(z.object({
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+})).partial()
+
+export type SampleDatasetWithPartialRelations = z.infer<typeof SampleDatasetSchema> & SampleDatasetPartialRelations
+
+export const SampleDatasetWithPartialRelationsSchema: z.ZodType<SampleDatasetWithPartialRelations> = SampleDatasetSchema.merge(z.object({
+  samples: z.lazy(() => SamplePartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// SAMPLE SCHEMA
+/////////////////////////////////////////
+
+export const SampleSchema = z.object({
+  type: ProbeSampleTypeSchema,
+  id: z.cuid(),
+  modelId: z.string(),
+  datasetId: z.string(),
+  sampleIndex: z.number().int(),
+  groundTruth: z.boolean(),
+  conversation: JsonValueSchema,
+  conversationTokenized: z.number().int().array(),
+  conversationTokenizedStr: z.string().array(),
+  finalResponseStartIndex: z.number().int(),
+  userId: z.string(),
+  elo: z.number(),
+  vettedAt: z.coerce.date().nullable(),
+  vettedBy: z.string().nullable(),
+  createdAt: z.coerce.date(),
+})
+
+export type Sample = z.infer<typeof SampleSchema>
+
+/////////////////////////////////////////
+// SAMPLE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const SamplePartialSchema = SampleSchema.partial()
+
+export type SamplePartial = z.infer<typeof SamplePartialSchema>
+
+// SAMPLE RELATION SCHEMA
+//------------------------------------------------------
+
+export type SampleRelations = {
+  model: ModelWithRelations;
+  dataset: SampleDatasetWithRelations;
+  user: UserWithRelations;
+  probeMatches: ProbeMatchWithRelations[];
+};
+
+export type SampleWithRelations = z.infer<typeof SampleSchema> & SampleRelations
+
+export const SampleWithRelationsSchema: z.ZodType<SampleWithRelations> = SampleSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  dataset: z.lazy(() => SampleDatasetWithRelationsSchema),
+  user: z.lazy(() => UserWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchWithRelationsSchema).array(),
+}))
+
+// SAMPLE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type SamplePartialRelations = {
+  model?: ModelPartialWithRelations;
+  dataset?: SampleDatasetPartialWithRelations;
+  user?: UserPartialWithRelations;
+  probeMatches?: ProbeMatchPartialWithRelations[];
+};
+
+export type SamplePartialWithRelations = z.infer<typeof SamplePartialSchema> & SamplePartialRelations
+
+export const SamplePartialWithRelationsSchema: z.ZodType<SamplePartialWithRelations> = SamplePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  dataset: z.lazy(() => SampleDatasetPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchPartialWithRelationsSchema).array(),
+})).partial()
+
+export type SampleWithPartialRelations = z.infer<typeof SampleSchema> & SamplePartialRelations
+
+export const SampleWithPartialRelationsSchema: z.ZodType<SampleWithPartialRelations> = SampleSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  dataset: z.lazy(() => SampleDatasetPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchPartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// PROBE SCHEMA
+/////////////////////////////////////////
+
+export const ProbeSchema = z.object({
+  type: ProbeSampleTypeSchema,
+  architecture: ProbeArchitectureSchema,
+  tokenSelection: TokenSelectionSchema,
+  reductionMethod: ReductionMethodSchema,
+  id: z.cuid(),
+  customLabel: z.string(),
+  modelId: z.string(),
+  userId: z.string(),
+  layers: z.number().int().array(),
+  weights: z.number().array(),
+  bias: z.number(),
+  weightsBlob: z.instanceof(Buffer).nullable(),
+  elo: z.number(),
+  createdAt: z.coerce.date(),
+  creatorNote: z.string().nullable(),
+})
+
+export type Probe = z.infer<typeof ProbeSchema>
+
+/////////////////////////////////////////
+// PROBE PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProbePartialSchema = ProbeSchema.partial()
+
+export type ProbePartial = z.infer<typeof ProbePartialSchema>
+
+// PROBE RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProbeRelations = {
+  model: ModelWithRelations;
+  user: UserWithRelations;
+  probeMatches: ProbeMatchWithRelations[];
+};
+
+export type ProbeWithRelations = z.infer<typeof ProbeSchema> & ProbeRelations
+
+export const ProbeWithRelationsSchema: z.ZodType<ProbeWithRelations> = ProbeSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  user: z.lazy(() => UserWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchWithRelationsSchema).array(),
+}))
+
+// PROBE PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProbePartialRelations = {
+  model?: ModelPartialWithRelations;
+  user?: UserPartialWithRelations;
+  probeMatches?: ProbeMatchPartialWithRelations[];
+};
+
+export type ProbePartialWithRelations = z.infer<typeof ProbePartialSchema> & ProbePartialRelations
+
+export const ProbePartialWithRelationsSchema: z.ZodType<ProbePartialWithRelations> = ProbePartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchPartialWithRelationsSchema).array(),
+})).partial()
+
+export type ProbeWithPartialRelations = z.infer<typeof ProbeSchema> & ProbePartialRelations
+
+export const ProbeWithPartialRelationsSchema: z.ZodType<ProbeWithPartialRelations> = ProbeSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  user: z.lazy(() => UserPartialWithRelationsSchema),
+  probeMatches: z.lazy(() => ProbeMatchPartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// PROBE MATCH SCHEMA
+/////////////////////////////////////////
+
+export const ProbeMatchSchema = z.object({
+  id: z.cuid(),
+  probeId: z.string(),
+  sampleId: z.string(),
+  probeCorrect: z.boolean(),
+  probeScore: z.number(),
+  tokenScores: z.number().array(),
+  createdAt: z.coerce.date(),
+})
+
+export type ProbeMatch = z.infer<typeof ProbeMatchSchema>
+
+/////////////////////////////////////////
+// PROBE MATCH PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProbeMatchPartialSchema = ProbeMatchSchema.partial()
+
+export type ProbeMatchPartial = z.infer<typeof ProbeMatchPartialSchema>
+
+// PROBE MATCH RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProbeMatchRelations = {
+  probe: ProbeWithRelations;
+  sample: SampleWithRelations;
+};
+
+export type ProbeMatchWithRelations = z.infer<typeof ProbeMatchSchema> & ProbeMatchRelations
+
+export const ProbeMatchWithRelationsSchema: z.ZodType<ProbeMatchWithRelations> = ProbeMatchSchema.merge(z.object({
+  probe: z.lazy(() => ProbeWithRelationsSchema),
+  sample: z.lazy(() => SampleWithRelationsSchema),
+}))
+
+// PROBE MATCH PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type ProbeMatchPartialRelations = {
+  probe?: ProbePartialWithRelations;
+  sample?: SamplePartialWithRelations;
+};
+
+export type ProbeMatchPartialWithRelations = z.infer<typeof ProbeMatchPartialSchema> & ProbeMatchPartialRelations
+
+export const ProbeMatchPartialWithRelationsSchema: z.ZodType<ProbeMatchPartialWithRelations> = ProbeMatchPartialSchema.merge(z.object({
+  probe: z.lazy(() => ProbePartialWithRelationsSchema),
+  sample: z.lazy(() => SamplePartialWithRelationsSchema),
+})).partial()
+
+export type ProbeMatchWithPartialRelations = z.infer<typeof ProbeMatchSchema> & ProbeMatchPartialRelations
+
+export const ProbeMatchWithPartialRelationsSchema: z.ZodType<ProbeMatchWithPartialRelations> = ProbeMatchSchema.merge(z.object({
+  probe: z.lazy(() => ProbePartialWithRelationsSchema),
+  sample: z.lazy(() => SamplePartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// PROBE LOG SCHEMA
+/////////////////////////////////////////
+
+export const ProbeLogSchema = z.object({
+  action: ProbeLogActionSchema,
+  id: z.cuid(),
+  modelId: z.string(),
+  userId: z.string().nullable(),
+  probeId: z.string().nullable(),
+  sampleId: z.string().nullable(),
+  details: JsonValueSchema.nullable(),
+  createdAt: z.coerce.date(),
+})
+
+export type ProbeLog = z.infer<typeof ProbeLogSchema>
+
+/////////////////////////////////////////
+// PROBE LOG PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProbeLogPartialSchema = ProbeLogSchema.partial()
+
+export type ProbeLogPartial = z.infer<typeof ProbeLogPartialSchema>
+
+/////////////////////////////////////////
+// PROCESS LOCK SCHEMA
+/////////////////////////////////////////
+
+export const ProcessLockSchema = z.object({
+  name: z.string(),
+  startedAt: z.coerce.date(),
+  expiresAt: z.coerce.date(),
+  details: JsonValueSchema.nullable(),
+})
+
+export type ProcessLock = z.infer<typeof ProcessLockSchema>
+
+/////////////////////////////////////////
+// PROCESS LOCK PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const ProcessLockPartialSchema = ProcessLockSchema.partial()
+
+export type ProcessLockPartial = z.infer<typeof ProcessLockPartialSchema>
+
+/////////////////////////////////////////
+// VECTOR TAG SCHEMA
+/////////////////////////////////////////
+
+export const VectorTagSchema = z.object({
+  name: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  creatorId: z.string().nullable(),
+  createdAt: z.coerce.date(),
+})
+
+export type VectorTag = z.infer<typeof VectorTagSchema>
+
+/////////////////////////////////////////
+// VECTOR TAG PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const VectorTagPartialSchema = VectorTagSchema.partial()
+
+export type VectorTagPartial = z.infer<typeof VectorTagPartialSchema>
+
+// VECTOR TAG RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorTagRelations = {
+  creator?: UserWithRelations | null;
+  vectors: VectorTagOnVectorWithRelations[];
+};
+
+export type VectorTagWithRelations = z.infer<typeof VectorTagSchema> & VectorTagRelations
+
+export const VectorTagWithRelationsSchema: z.ZodType<VectorTagWithRelations> = VectorTagSchema.merge(z.object({
+  creator: z.lazy(() => UserWithRelationsSchema).nullable(),
+  vectors: z.lazy(() => VectorTagOnVectorWithRelationsSchema).array(),
+}))
+
+// VECTOR TAG PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorTagPartialRelations = {
+  creator?: UserPartialWithRelations | null;
+  vectors?: VectorTagOnVectorPartialWithRelations[];
+};
+
+export type VectorTagPartialWithRelations = z.infer<typeof VectorTagPartialSchema> & VectorTagPartialRelations
+
+export const VectorTagPartialWithRelationsSchema: z.ZodType<VectorTagPartialWithRelations> = VectorTagPartialSchema.merge(z.object({
+  creator: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  vectors: z.lazy(() => VectorTagOnVectorPartialWithRelationsSchema).array(),
+})).partial()
+
+export type VectorTagWithPartialRelations = z.infer<typeof VectorTagSchema> & VectorTagPartialRelations
+
+export const VectorTagWithPartialRelationsSchema: z.ZodType<VectorTagWithPartialRelations> = VectorTagSchema.merge(z.object({
+  creator: z.lazy(() => UserPartialWithRelationsSchema).nullable(),
+  vectors: z.lazy(() => VectorTagOnVectorPartialWithRelationsSchema).array(),
+}).partial())
+
+/////////////////////////////////////////
+// VECTOR TAG ON VECTOR SCHEMA
+/////////////////////////////////////////
+
+export const VectorTagOnVectorSchema = z.object({
+  vectorId: z.string(),
+  tagName: z.string(),
+  addedAt: z.coerce.date(),
+})
+
+export type VectorTagOnVector = z.infer<typeof VectorTagOnVectorSchema>
+
+/////////////////////////////////////////
+// VECTOR TAG ON VECTOR PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const VectorTagOnVectorPartialSchema = VectorTagOnVectorSchema.partial()
+
+export type VectorTagOnVectorPartial = z.infer<typeof VectorTagOnVectorPartialSchema>
+
+// VECTOR TAG ON VECTOR RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorTagOnVectorRelations = {
+  vector: VectorWithRelations;
+  tag: VectorTagWithRelations;
+};
+
+export type VectorTagOnVectorWithRelations = z.infer<typeof VectorTagOnVectorSchema> & VectorTagOnVectorRelations
+
+export const VectorTagOnVectorWithRelationsSchema: z.ZodType<VectorTagOnVectorWithRelations> = VectorTagOnVectorSchema.merge(z.object({
+  vector: z.lazy(() => VectorWithRelationsSchema),
+  tag: z.lazy(() => VectorTagWithRelationsSchema),
+}))
+
+// VECTOR TAG ON VECTOR PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorTagOnVectorPartialRelations = {
+  vector?: VectorPartialWithRelations;
+  tag?: VectorTagPartialWithRelations;
+};
+
+export type VectorTagOnVectorPartialWithRelations = z.infer<typeof VectorTagOnVectorPartialSchema> & VectorTagOnVectorPartialRelations
+
+export const VectorTagOnVectorPartialWithRelationsSchema: z.ZodType<VectorTagOnVectorPartialWithRelations> = VectorTagOnVectorPartialSchema.merge(z.object({
+  vector: z.lazy(() => VectorPartialWithRelationsSchema),
+  tag: z.lazy(() => VectorTagPartialWithRelationsSchema),
+})).partial()
+
+export type VectorTagOnVectorWithPartialRelations = z.infer<typeof VectorTagOnVectorSchema> & VectorTagOnVectorPartialRelations
+
+export const VectorTagOnVectorWithPartialRelationsSchema: z.ZodType<VectorTagOnVectorWithPartialRelations> = VectorTagOnVectorSchema.merge(z.object({
+  vector: z.lazy(() => VectorPartialWithRelationsSchema),
+  tag: z.lazy(() => VectorTagPartialWithRelationsSchema),
+}).partial())
+
+/////////////////////////////////////////
+// VECTOR SCHEMA
+/////////////////////////////////////////
+
+export const VectorSchema = z.object({
+  visibility: VisibilitySchema,
+  id: z.cuid(),
+  modelId: z.string(),
+  name: z.string(),
+  author: z.string(),
+  layers: z.number().int().array(),
+  polePositive: z.string().nullable(),
+  poleNegative: z.string().nullable(),
+  polePositiveDescription: z.string().nullable(),
+  poleNegativeDescription: z.string().nullable(),
+  displayName: z.string().nullable(),
+  caveat: z.string().nullable(),
+  values: z.number().array(),
+  projectionParams: JsonValueSchema,
+  hfRepoId: z.string().nullable(),
+  hfFolderId: z.string().nullable(),
+  creatorId: z.string(),
+  createdAt: z.coerce.date(),
+})
+
+export type Vector = z.infer<typeof VectorSchema>
+
+/////////////////////////////////////////
+// VECTOR PARTIAL SCHEMA
+/////////////////////////////////////////
+
+export const VectorPartialSchema = VectorSchema.partial()
+
+export type VectorPartial = z.infer<typeof VectorPartialSchema>
+
+// VECTOR RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorRelations = {
+  model: ModelWithRelations;
+  tags: VectorTagOnVectorWithRelations[];
+  creator: UserWithRelations;
+};
+
+export type VectorWithRelations = z.infer<typeof VectorSchema> & VectorRelations
+
+export const VectorWithRelationsSchema: z.ZodType<VectorWithRelations> = VectorSchema.merge(z.object({
+  model: z.lazy(() => ModelWithRelationsSchema),
+  tags: z.lazy(() => VectorTagOnVectorWithRelationsSchema).array(),
+  creator: z.lazy(() => UserWithRelationsSchema),
+}))
+
+// VECTOR PARTIAL RELATION SCHEMA
+//------------------------------------------------------
+
+export type VectorPartialRelations = {
+  model?: ModelPartialWithRelations;
+  tags?: VectorTagOnVectorPartialWithRelations[];
+  creator?: UserPartialWithRelations;
+};
+
+export type VectorPartialWithRelations = z.infer<typeof VectorPartialSchema> & VectorPartialRelations
+
+export const VectorPartialWithRelationsSchema: z.ZodType<VectorPartialWithRelations> = VectorPartialSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  tags: z.lazy(() => VectorTagOnVectorPartialWithRelationsSchema).array(),
+  creator: z.lazy(() => UserPartialWithRelationsSchema),
+})).partial()
+
+export type VectorWithPartialRelations = z.infer<typeof VectorSchema> & VectorPartialRelations
+
+export const VectorWithPartialRelationsSchema: z.ZodType<VectorWithPartialRelations> = VectorSchema.merge(z.object({
+  model: z.lazy(() => ModelPartialWithRelationsSchema),
+  tags: z.lazy(() => VectorTagOnVectorPartialWithRelationsSchema).array(),
+  creator: z.lazy(() => UserPartialWithRelationsSchema),
 }).partial())

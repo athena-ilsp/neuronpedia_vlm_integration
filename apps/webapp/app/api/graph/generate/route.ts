@@ -1,22 +1,22 @@
 import { CLTGraph } from '@/app/[modelId]/graph/graph-types';
 import { ATTRIBUTION_GRAPH_SCHEMA, makeGraphPublicAccessGraphUrl, NP_GRAPH_BUCKET } from '@/app/[modelId]/graph/utils';
 import { prisma } from '@/lib/db';
-import { getGraphServerRunpodHostForSourceSet, getIsRunpodServerlessHostForSourceSet } from '@/lib/db/graph-host-source';
 import { getModelById } from '@/lib/db/model';
 import {
-  checkRunpodQueueJobs,
   generateGraphAndUploadToS3,
   getGraphTokenize,
   GRAPH_ANONYMOUS_USER_ID,
   GRAPH_MAX_TOKENS,
   GRAPH_S3_USER_GRAPHS_DIR,
   GRAPH_SLUG_MIN,
+  GraphChatMessage,
   graphGenerateSchemaClient,
-  MAX_RUNPOD_JOBS_IN_QUEUE,
-  RUNPOD_BUSY_ERROR,
+  LORSA_MAX_TOKENS,
+  LORSA_MODELS,
 } from '@/lib/utils/graph';
+import { browserUrlForUpload, makeUploadS3Client } from '@/lib/utils/s3';
 import { RequestOptionalUser, withOptionalUser } from '@/lib/with-user';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import Ajv from 'ajv';
 import { NextResponse } from 'next/server';
@@ -90,6 +90,21 @@ import * as yup from 'yup';
  *                 minimum: 3000
  *                 maximum: 10000
  *                 default: 5000
+ *               imageBase64:
+ *                 type: string
+ *                 description: Optional. A base64 image (or data URL) shown to a vision-language model ahead of the prompt's text, where its chat template puts an image. Only for a model whose graph server takes images. The token limit applies to the text; the graph's metadata.image_input describes the image positions.
+ *               qkTopFraction:
+ *                 type: number
+ *                 description: (Lorsa models only) Fraction of top Lorsa heads to run QK tracing on. Ignored for non-lorsa models.
+ *                 minimum: 0.05
+ *                 maximum: 0.5
+ *                 default: 0.5
+ *               qkTopk:
+ *                 type: number
+ *                 description: (Lorsa models only) Number of QK upstream contributors to return per Lorsa target node. Ignored for non-lorsa models.
+ *                 minimum: 1
+ *                 maximum: 6
+ *                 default: 6
  *     responses:
  *       200:
  *         description: Graph generated successfully
@@ -182,6 +197,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       }
     }
 
+    let numTokens: number | undefined;
     try {
       const tokenized = await getGraphTokenize(
         validatedData.prompt,
@@ -189,19 +205,21 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
         validatedData.desiredLogitProb,
         validatedData.modelId,
         validatedData.sourceSetName,
-        validatedData.imageBase64,
+        validatedData.messages as GraphChatMessage[] | null,
       );
-      if (tokenized.input_tokens.length > GRAPH_MAX_TOKENS) {
+      numTokens = tokenized.input_tokens.length;
+      const maxTokens = LORSA_MODELS.includes(validatedData.modelId) ? LORSA_MAX_TOKENS : GRAPH_MAX_TOKENS;
+      if (numTokens > maxTokens) {
         return NextResponse.json(
           {
             error: 'Prompt Too Long',
-            message: `Max tokens supported is ${GRAPH_MAX_TOKENS}, your prompt was ${tokenized.input_tokens.length} tokens.`,
+            message: `Max tokens supported is ${maxTokens}, your prompt was ${numTokens} tokens.`,
           },
           { status: 400 },
         );
       }
 
-      console.log(`Tokens in text: ${tokenized.input_tokens.length}`);
+      console.log(`Tokens in text: ${numTokens}`);
     } catch (error) {
       console.error('Error tokenizing text, continuing:', error);
     }
@@ -212,13 +230,18 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       validatedData.slug.trim().length < GRAPH_SLUG_MIN
     ) {
       // if slug doesn't exist, generate one based on the prompt
-      // first remove all <> and \n (estimated to be special tokens)
-      const promptReplaced = validatedData.prompt.replace(/<[^>]*>|\n/g, '');
+      // first remove all <> and \n (estimated to be special tokens). Looped because a single
+      // pass can splice two leftover fragments into a fresh <...> (e.g. `<a<b>c>`).
+      let promptReplaced = validatedData.prompt;
+      let beforeReplace = '';
+      while (promptReplaced !== beforeReplace) {
+        beforeReplace = promptReplaced;
+        promptReplaced = promptReplaced.replace(/<[^>]*>|\n/g, '');
+      }
       // remove "user" and "assistant", and "system"
       const promptReplaced2 = promptReplaced.replace(/user|assistant|system/g, '');
       // keeping only alphanumeric characters, and keeping only the first 16 characters
-      const fallbackPrompt = promptReplaced2 || "image-generation";
-      const slug = fallbackPrompt.replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 16);
+      const slug = promptReplaced2.replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 16);
       // append the current epoch time
       const timestamp = Date.now();
       validatedData.slug = `${slug}-${timestamp}`.toLowerCase();
@@ -253,19 +276,10 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
     const userId = request.user?.id;
     const userName = request.user?.name;
 
-    const key = `${GRAPH_S3_USER_GRAPHS_DIR}/${userId || GRAPH_ANONYMOUS_USER_ID}/${validatedData.slug}.json`;
+    const key = `${GRAPH_S3_USER_GRAPHS_DIR}/${userId || GRAPH_ANONYMOUS_USER_ID}/${validatedData.slug}-${Date.now()}.json`;
 
     // Initialize S3 client
-    const s3Client = new S3Client({
-      region: process.env.AWS_REGION || 'us-east-1',
-      credentials: {
-        accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
-        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
-      },
-      ...(process.env.AWS_ENDPOINT_URL
-        ? { endpoint: process.env.AWS_ENDPOINT_URL, forcePathStyle: true }
-        : {}),
-    });
+    const s3Client = makeUploadS3Client();
 
     // Create the command for putting an object
     const command = new PutObjectCommand({
@@ -279,26 +293,6 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       expiresIn: 3600, // 1 hour
     });
 
-    // check the queue
-    const isRunpodServerlessHost = await getIsRunpodServerlessHostForSourceSet(validatedData.modelId, validatedData.sourceSetName);
-    if (isRunpodServerlessHost) {
-      const host = await getGraphServerRunpodHostForSourceSet(validatedData.modelId, validatedData.sourceSetName);
-      if (!host) {
-        throw new Error('No runpod serverless host found.');
-      }
-      const queueNumber = await checkRunpodQueueJobs(host);
-      if (queueNumber > MAX_RUNPOD_JOBS_IN_QUEUE) {
-        // console.log('larger than queue but continuing');
-        return NextResponse.json(
-          {
-            error: RUNPOD_BUSY_ERROR,
-            message: RUNPOD_BUSY_ERROR,
-          },
-          { status: 503 },
-        );
-      }
-    }
-
     await generateGraphAndUploadToS3(
       validatedData.prompt,
       validatedData.modelId,
@@ -311,8 +305,10 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       validatedData.maxFeatureNodes,
       signedUrl,
       userName || 'Anonymous (CT)',
+      validatedData.qkTopFraction,
+      validatedData.qkTopk,
+      validatedData.messages as GraphChatMessage[] | null,
       validatedData.imageBase64,
-      (validatedData as any).topKPerPosition,
     );
 
     // download the file from S3
@@ -367,7 +363,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
         titlePrefix: '',
         promptTokens: graph.metadata.prompt_tokens,
         prompt: graph.metadata.prompt,
-        url: cleanUrl,
+        url: browserUrlForUpload(cleanUrl),
         isFeatured: false,
       },
       create: {
@@ -378,14 +374,14 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
         titlePrefix: '',
         promptTokens: graph.metadata.prompt_tokens,
         prompt: graph.metadata.prompt,
-        url: cleanUrl,
+        url: browserUrlForUpload(cleanUrl),
         isFeatured: false,
       },
     });
 
     return NextResponse.json({
       message: 'Graph saved to database',
-      s3url: cleanUrl,
+      s3url: browserUrlForUpload(cleanUrl),
       url: makeGraphPublicAccessGraphUrl(graph.metadata.scan, graph.metadata.slug),
       numNodes: graph.nodes.length,
       numLinks: graph.links.length,

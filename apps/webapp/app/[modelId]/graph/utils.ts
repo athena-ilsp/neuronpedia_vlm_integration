@@ -24,8 +24,14 @@ export const MAX_GRAPH_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
 // ============ Neuronpedia Specific =============
 
 export const DEFAULT_GRAPH_MODEL_ID = 'gemma-2-2b';
-export const ADDITIONAL_MODELS_TO_LOAD = new Set(['qwen3-4b', 'gemma-3-4b-it']);
-export const MODELS_WITH_NP_DASHBOARDS = new Set(['gemma-2-2b', 'qwen3-4b', 'gemma-3-4b-it', 'gemma-3-27b-it']);
+export const ADDITIONAL_MODELS_TO_LOAD = new Set(['qwen3-4b', 'gemma-3-4b-it', 'qwen3-1.7b']);
+export const MODELS_WITH_NP_DASHBOARDS = new Set([
+  'gemma-2-2b',
+  'qwen3-4b',
+  'gemma-3-4b-it',
+  'gemma-3-27b-it',
+  'qwen3-1.7b',
+]);
 export const MODELS_TO_CALCULATE_REPLACEMENT_SCORES = MODELS_WITH_NP_DASHBOARDS;
 export const ANTHROPIC_MODELS = new Set(['jackl-circuits-runs-1-4-sofa-v3_0']);
 export const ANTHROPIC_MODEL_TO_NUM_LAYERS = {
@@ -189,7 +195,10 @@ export function nodeTypeHasFeatureDetail(node: CLTGraphNode): boolean {
   return (
     node.feature_type !== 'embedding' &&
     node.feature_type !== 'mlp reconstruction error' &&
-    node.feature_type !== 'logit'
+    node.feature_type !== 'lorsa error' &&
+    node.feature_type !== 'logit' &&
+    node.feature_type !== 'bias' &&
+    node.feature_type !== 'unknown'
   );
 }
 
@@ -235,7 +244,7 @@ function addVirtualDiff(data: CLTGraph, logitDiff: string | null) {
   const nodes = data.nodes.filter((d) => !d.isJsVirtual);
   const links = data.links.filter((d) => !d.isJsVirtual);
   // @ts-ignore
-  // eslint-disable-next-line
+
   // Extract logitToken from clerp - handles both formats:
   // - Double quotes: Output " floor" (p=0.111) -> " floor"
   // - Single quotes: output: 'Austin' (p=1.000) -> Austin
@@ -244,14 +253,12 @@ function addVirtualDiff(data: CLTGraph, logitDiff: string | null) {
     // Try double quote format first
     const doubleQuoteMatch = d.clerp.split(`"`)[1]?.split(`" k(p=`)[0];
     if (doubleQuoteMatch) {
-      // eslint-disable-next-line no-param-reassign
       d.logitToken = doubleQuoteMatch;
       return;
     }
     // Try single quote format: output: 'token' (p=...)
     const singleQuoteMatch = d.clerp.match(/['']([^'']+)['']/);
     if (singleQuoteMatch) {
-      // eslint-disable-next-line
       d.logitToken = singleQuoteMatch[1];
     }
   });
@@ -275,7 +282,7 @@ function addVirtualDiff(data: CLTGraph, logitDiff: string | null) {
   nodes.push(diffNode);
 
   const targetLinks = links.filter((d) => d.target === logitANode.node_id || d.target === logitBNode.node_id);
-  // eslint-disable-next-line
+
   d3.nestBy(targetLinks, (d) => d.source).map((sourceLinks) => {
     const linkA = sourceLinks.find((d) => d.target === logitANode.node_id);
     const linkB = sourceLinks.find((d) => d.target === logitBNode.node_id);
@@ -301,7 +308,6 @@ function layerLocationLabel(layer: string, location: number) {
   return `L${layer}`;
 }
 
-/* eslint-disable no-param-reassign */
 export function formatCLTGraphData(data: CLTGraph, logitDiff: string | null): CLTGraph {
   const { metadata } = data;
   let { nodes, links } = addVirtualDiff(data, logitDiff);
@@ -337,10 +343,13 @@ export function formatCLTGraphData(data: CLTGraph, logitDiff: string | null): CL
     if (d.feature_type.includes('error')) {
       d.isError = true;
 
-      if (!d.featureId.includes('__err_idx_')) d.featureId = `${d.featureId}__err_idx_${d.ctx_from_end}`;
+      if (!d.featureId.includes('__err_idx_'))
+        d.featureId = `${d.featureId}_${d.feature_type.includes('lorsa') ? 'attn' : 'mlp'}__err_idx_${d.ctx_from_end}`;
 
       if (d.feature_type === 'mlp reconstruction error') {
-        d.clerp = `Err: mlp " ${data.metadata.prompt_tokens[d.ctx_idx]}"`; // deleted ppToken, it doesn't do anything
+        d.clerp = `Err: mlp " ${data.metadata.prompt_tokens[d.ctx_idx]}"`;
+      } else if (d.feature_type === 'lorsa error') {
+        d.clerp = `Err: attn " ${data.metadata.prompt_tokens[d.ctx_idx]}"`;
       }
     } else if (d.feature_type === 'embedding') {
       d.clerp = `Emb: " ${data.metadata.prompt_tokens[d.ctx_idx]}"`; // deleted ppToken, it doesn't do anything
@@ -386,7 +395,7 @@ export function formatCLTGraphData(data: CLTGraph, logitDiff: string | null): CL
   nodes.forEach((d) => {
     d.inputAbsSum = d3.sum(d.sourceLinks || [], (e) => Math.abs(e.weight));
     // @ts-ignore
-    // eslint-disable-next-line
+
     d.sourceLinks?.forEach((e) => (e.pctInput = e.weight / d.inputAbsSum));
     d.inputError = d3.sum(
       // @ts-ignore
@@ -407,7 +416,7 @@ export function formatCLTGraphData(data: CLTGraph, logitDiff: string | null): CL
       d.layerLocationLabel = layerLocationLabel(d.layer, d.probe_location_idx);
 
       // @ts-ignore
-      // eslint-disable-next-line
+
       if (!isHideLayer(metadata.scan)) d.streamIdx = isFinite(d.layer) ? +d.layer : 0;
     });
   });
@@ -462,12 +471,56 @@ export function formatCLTGraphData(data: CLTGraph, logitDiff: string | null): CL
   // @ts-ignore
   links.idToLink = Object.fromEntries(links.map((d) => [d.linkId, d]));
 
+  // Initialize minimal frontend fields on QK-only contributor nodes (which are
+  // intentionally absent from `nodes` / `links` and therefore skipped by the
+  // main loop above). They still need `nodeId`, `featureId`, empty
+  // source/target link arrays, etc. so the node connections panel and feature
+  // detail panel can render them when clicked/hovered.
+  if (data.qk_only_nodes) {
+    Object.values(data.qk_only_nodes).forEach((d) => {
+      if (!d) return;
+      // For nodes that don't have a `feature` (bias / unknown source leaves),
+      // fall back to `node_id` so distinct bias kinds at the same layer/ctx
+      // don't collapse to the same featureId.
+      d.featureId = d.feature != null ? `${d.layer}_${d.feature}_${d.ctx_idx}` : d.node_id;
+      d.active_feature_idx = d.feature;
+      d.featureIndex = d.feature;
+      d.ctx_from_end = data.metadata.prompt_tokens.length - d.ctx_idx;
+      if (ANTHROPIC_MODELS.has(data.metadata.scan)) {
+        d.nodeId = d.jsNodeId;
+      } else {
+        d.nodeId = d.node_id;
+      }
+      if (d.feature_type === 'logit') d.isLogit = true;
+      if (typeof d.feature_type === 'string' && d.feature_type.includes('error')) d.isError = true;
+      d.isFeature = !d.isLogit && !d.isError && d.feature_type !== 'bias' && d.feature_type !== 'unknown';
+      d.sourceLinks = [];
+      d.targetLinks = [];
+      if (!d.clerp) d.clerp = '';
+      d.remoteClerp = '';
+      // `ppClerp` is normally populated from `data.features` in link-graph.tsx,
+      // but QK-only nodes are not in `data.nodes` / `data.features`. Seed it
+      // from the server-provided `clerp` so label resolution (which falls back
+      // to `node.ppClerp`) doesn't render "undefined".
+      d.ppClerp = d.clerp;
+    });
+  }
+
   Object.assign(data, { nodes, features, links, byStream });
   return data;
 }
 
 export function hideTooltip() {
   d3.select('.tooltip').classed('tooltip-hidden', true);
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function showTooltip(ev: MouseEvent, d: CLTGraphNode, overrideClerp?: string) {
@@ -481,8 +534,16 @@ export function showTooltip(ev: MouseEvent, d: CLTGraphNode, overrideClerp?: str
 
   const clerp = overrideClerp || d.ppClerp || `F#${d.feature}`;
 
+  // `clerp` is fully user-controlled (uploaded graph node labels, the `?clerps=`
+  // and `?supernodes=` query params, and in-app label edits) and is injected
+  // into the tooltip via d3's `.html()` (innerHTML), so it must be HTML-escaped
+  // to prevent stored/reflected XSS. We escape everything, then re-allow only
+  // `<br>`/`<br/>` line breaks (which carry no attributes and cannot execute
+  // script) so the intended ` <br/> ` separators from makeTooltipText survive.
+  const safeClerp = escapeHtml(clerp).replace(/&lt;br\s*\/?&gt;/gi, '<br/>');
+
   const tooltipHtml = `<div className="text-center flex flex-col items-center justify-center">
-  ${clerp}
+  ${safeClerp}
   ${ev.metaKey ? `<div className="text-slate-400 text-center mt-1 text-[7px]" > Holding CMD/Ctrl: Click to Pin to Subgraph</div>` : ''}
 </div>`;
   // if (ev.metaKey) {
@@ -507,12 +568,19 @@ export function featureTypeToText(type: string): string {
   if (type === 'logit') return '■';
   if (type === 'embedding') return '■';
   if (type === 'mlp reconstruction error') return '◆';
+  if (type === 'lorsa error') return '◆';
+  if (type === 'lorsa') return '▴';
+  if (type === 'bias') return '+';
+  if (type === 'unknown') return '?';
   return '●';
 }
 
 export function featureTypeToTextSize(isMobile: boolean, type: string): number {
-  if (isMobile && type === 'mlp reconstruction error') {
+  if (isMobile && (type === 'mlp reconstruction error' || type === 'lorsa error')) {
     return 7;
+  }
+  if (type === 'lorsa') {
+    return 18;
   }
   return 14;
 }
@@ -617,7 +685,7 @@ export function filterNodes(
     shouldShowNodeForDensityThreshold(graphModelHasNpDashboards(selectedGraph), d, visState, clickedId),
   );
   if (hideMlpErrors) {
-    nodes = nodes.filter((d) => d.feature_type !== 'mlp reconstruction error');
+    nodes = nodes.filter((d) => d.feature_type !== 'mlp reconstruction error' && d.feature_type !== 'lorsa error');
   }
   return nodes;
 }
@@ -701,8 +769,10 @@ function reconstructAdjacencyMatrix(
 } {
   // Define the expected order of feature types
   const featureTypeOrder = [
-    'cross layer transcoder', // Feature nodes (indices 0 to n_features-1)
-    'mlp reconstruction error', // Error nodes
+    'cross layer transcoder', // MLP feature nodes
+    'lorsa', // Attention feature nodes
+    'mlp reconstruction error', // MLP error nodes
+    'lorsa error', // Attention error nodes
     'embedding', // Token/embedding nodes
     'logit', // Logit nodes (last n_logits positions)
   ];
@@ -788,6 +858,14 @@ export function computeGraphScoresFromGraphData(
   replacementScore: number;
   completenessScore: number;
 } {
+  const hasLorsa = graphData.nodes.some((n) => n.feature_type === 'lorsa' || n.feature_type === 'lorsa error');
+  if (hasLorsa) {
+    console.warn(
+      'Score computation skipped: graph contains lorsa nodes which are not yet supported by the scoring algorithm.',
+    );
+    return { replacementScore: -1, completenessScore: -1 };
+  }
+
   let graphNodesToUse = graphData.nodes;
   // if we have pinned IDs, then we need to filter the features to only include the pinned IDs, and the mlp errors to only include ones connected to pinned IDs
   if (pinnedIds.length > 0) {
@@ -797,14 +875,14 @@ export function computeGraphScoresFromGraphData(
     const filteredGraphNodes: CLTGraphNode[] = [];
     // iterate through all nodes
     for (const node of graphData.nodes) {
-      // if it's pinnedId and it's a cross layer transcoder, then add it to filteredGraphNodes
-      if (node.feature_type === 'cross layer transcoder') {
+      // if it's a feature node (CLT or lorsa) and pinned, add it
+      if (node.feature_type === 'cross layer transcoder' || node.feature_type === 'lorsa') {
         if (pinnedIds.includes(node.node_id)) {
           filteredGraphNodes.push(node);
         }
       }
-      // if it's a mlp error and connected to a pinned ID, then add it to filteredGraphNodes
-      else if (node.feature_type === 'mlp reconstruction error') {
+      // if it's an error node and connected to a pinned ID, add it
+      else if (node.feature_type === 'mlp reconstruction error' || node.feature_type === 'lorsa error') {
         // check each pinned node
         for (const pinnedNode of pinnedNodes) {
           // check in the graphData.links if there's a link from the pinned node to the mlp error
@@ -824,8 +902,10 @@ export function computeGraphScoresFromGraphData(
       }
     }
     graphNodesToUse = filteredGraphNodes;
-    // if the graphNodes don't have any cross layer transcoders, then return 0, 0
-    if (graphNodesToUse.filter((node) => node.feature_type === 'cross layer transcoder').length === 0) {
+    if (
+      graphNodesToUse.filter((node) => node.feature_type === 'cross layer transcoder' || node.feature_type === 'lorsa')
+        .length === 0
+    ) {
       return { replacementScore: 0, completenessScore: 0 };
     }
   }
@@ -842,8 +922,9 @@ export function computeGraphScoresFromGraphData(
   // Filter by feature_type "embedding" in nodes to get n_tokens
   const nTokens = graphNodesToUse.filter((node) => node.feature_type === 'embedding').length;
 
-  // Filter by feature_type "cross layer transcoder" in nodes to get n_features
-  const nFeatures = graphNodesToUse.filter((node) => node.feature_type === 'cross layer transcoder').length;
+  const nFeatures = graphNodesToUse.filter(
+    (node) => node.feature_type === 'cross layer transcoder' || node.feature_type === 'lorsa',
+  ).length;
 
   const errorStart = nFeatures;
 

@@ -1,14 +1,16 @@
-import { REPLACE_MODEL_ID_MAP_FOR_LW_TEMPORARY_REDIRECT } from '@/lib/db/model';
 import { getSource, getSourceSet } from '@/lib/db/source';
 import { makeAuthedUserFromSessionOrReturnNull } from '@/lib/db/user';
 import { getLayerNumAsStringFromSource, getSourceSetNameFromSource } from '@/lib/utils/source';
 import { SourceWithRelations } from '@/prisma/generated/zod';
 import { Metadata } from 'next';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import PageSource from './page-source';
 import PageSourceSet from './page-sourceset';
 
-export async function generateMetadata({ params }: { params: { modelId: string; layer: string } }): Promise<Metadata> {
+export async function generateMetadata(props: {
+  params: Promise<{ modelId: string; layer: string }>;
+}): Promise<Metadata> {
+  const params = await props.params;
   let title = `${params.modelId.toUpperCase()} · ${params.layer.toUpperCase()}`;
   let description = '';
 
@@ -22,7 +24,7 @@ export async function generateMetadata({ params }: { params: { modelId: string; 
     const sourceSetFromSource = await getSourceSet(params.modelId, source);
     if (sourceSetFromSource) {
       title = `${params.modelId.toUpperCase()} · ${params.layer.toUpperCase()}`;
-      description = `Layer ${layer} in SAE Set ${source.toUpperCase()} by ${sourceSetFromSource?.creatorName}`;
+      description = `Layer ${layer} in Source Set ${source.toUpperCase()} by ${sourceSetFromSource?.creatorName}`;
     } else {
       // neither source nor sourceset
       title = '';
@@ -41,20 +43,12 @@ export async function generateMetadata({ params }: { params: { modelId: string; 
   };
 }
 
-export default async function Page({
-  params,
-  searchParams,
-}: {
-  params: { modelId: string; layer: string };
-  searchParams: { simMatrix?: string; simMatrixDemo?: string };
+export default async function Page(props: {
+  params: Promise<{ modelId: string; layer: string }>;
+  searchParams: Promise<{ simMatrix?: string; simMatrixDemo?: string }>;
 }) {
-  // TODO: this is a temporary map since there is a bug in our lesswrong plugin that breaks when dots are in modelIds for hoverover links
-  if (params.modelId in REPLACE_MODEL_ID_MAP_FOR_LW_TEMPORARY_REDIRECT) {
-    // redirect to the new model id
-    const redirectUrl = `/${REPLACE_MODEL_ID_MAP_FOR_LW_TEMPORARY_REDIRECT[params.modelId as keyof typeof REPLACE_MODEL_ID_MAP_FOR_LW_TEMPORARY_REDIRECT]}/${params.layer}?embed=true`;
-    redirect(redirectUrl);
-  }
-
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // CASE: SourceSet
   // if it's a model + sourceSet (gpt2-small/res-jb)
   const sourceSet = await getSourceSet(params.modelId, params.layer, await makeAuthedUserFromSessionOrReturnNull());

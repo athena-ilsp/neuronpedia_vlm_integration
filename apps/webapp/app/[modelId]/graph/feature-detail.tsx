@@ -2,7 +2,7 @@ import { useGraphModalContext } from '@/components/provider/graph-modal-provider
 import { useGraphContext } from '@/components/provider/graph-provider';
 import { useGraphStateContext } from '@/components/provider/graph-state-provider';
 import { Button } from '@/components/shadcn/button';
-import { Circle } from 'lucide-react';
+import { Circle, Diamond, Triangle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GroupedVirtuoso } from 'react-virtuoso';
 import FeatureDashboard from '../[layer]/[index]/feature-dashboard';
@@ -49,7 +49,17 @@ export default function GraphFeatureDetail() {
       currentDisplayedNodeRef.current = nodeIdToShow;
 
       if (nodeIdToShow && selectedGraph) {
-        const targetNode = selectedGraph.nodes.find((e) => e.nodeId === nodeIdToShow || e.featureId === nodeIdToShow);
+        const targetNode =
+          selectedGraph.nodes.find((e) => e.nodeId === nodeIdToShow || e.featureId === nodeIdToShow) ??
+          (selectedGraph.qk_only_nodes
+            ? Object.values(selectedGraph.qk_only_nodes).find(
+                (n) =>
+                  n.nodeId === nodeIdToShow ||
+                  n.featureId === nodeIdToShow ||
+                  n.node_id === nodeIdToShow ||
+                  n.jsNodeId === nodeIdToShow,
+              )
+            : undefined);
         if (targetNode) {
           // Get the max activation value across all nodes for scaling
           const maxActValue = Math.max(
@@ -149,7 +159,13 @@ export default function GraphFeatureDetail() {
       >
         <div className="flex flex-row items-center justify-between gap-x-1.5 py-1 pl-3 pt-1 text-sm font-medium text-slate-600 sm:py-0">
           <div className="flex flex-1 flex-row items-center gap-x-2">
-            <Circle className="h-3.5 max-h-3.5 min-h-3.5 w-3.5 min-w-3.5 max-w-3.5 text-[#f0f]" />
+            {node.feature_type === 'lorsa' ? (
+              <Triangle className="h-3.5 max-h-3.5 min-h-3.5 w-3.5 min-w-3.5 max-w-3.5 fill-[#f0f] text-[#f0f]" />
+            ) : node.feature_type === 'mlp reconstruction error' || node.feature_type === 'lorsa error' ? (
+              <Diamond className="h-3.5 max-h-3.5 min-h-3.5 w-3.5 min-w-3.5 max-w-3.5 text-[#f0f]" />
+            ) : (
+              <Circle className="h-3.5 max-h-3.5 min-h-3.5 w-3.5 min-w-3.5 max-w-3.5 text-[#f0f]" />
+            )}
             {isEditingLabel ? (
               <div className="flex flex-1 flex-col items-start justify-start gap-y-1">
                 <input
@@ -159,7 +175,6 @@ export default function GraphFeatureDetail() {
                   onChange={(e) => {
                     setTempLabel(e.target.value);
                   }}
-                  // eslint-disable-next-line jsx-a11y/no-autofocus
                   autoFocus
                   onKeyDown={(e) => {
                     if (e.code === 'Enter' || e.key === 'Enter') {
@@ -299,13 +314,11 @@ export default function GraphFeatureDetail() {
                   ref={groupRef}
                   className="min-h-[310px] w-full"
                   groupCounts={groupCounts}
-                  // eslint-disable-next-line react/no-unstable-nested-components
                   groupContent={(index) => (
                     <div className="h-8 border-b bg-slate-50 pb-1 pt-2 text-sm font-bold text-slate-600">
                       {node?.featureDetail?.examples_quantiles[index].quantile_name}
                     </div>
                   )}
-                  // eslint-disable-next-line react/no-unstable-nested-components
                   itemContent={(index, groupIndex) => {
                     const example =
                       node?.featureDetail?.examples_quantiles[groupIndex]?.examples[getIndexInGroup(index, groupIndex)];

@@ -3,6 +3,7 @@ import ModelsDropdown from '@/components/nav/models-dropdown';
 import BrowserPane from '@/components/panes/browser-pane/browser-pane';
 import GraphModelPane from '@/components/panes/graph-model-pane';
 import JumpToPane from '@/components/panes/jump-to-pane';
+import ModelHeadMetricsPane from '@/components/panes/model-head-metrics-pane';
 import ModelReleases from '@/components/panes/model-releases-pane';
 import SearchExplanationsPane from '@/components/panes/search-explanations-pane';
 import SearchInferenceModelPane from '@/components/panes/search-inference-model-pane';
@@ -10,21 +11,48 @@ import { BreadcrumbLink, BreadcrumbPage } from '@/components/shadcn/breadcrumbs'
 import { getVisibilityBadge } from '@/components/visibility-badge';
 import { prisma } from '@/lib/db';
 import { SearchExplanationsType } from '@/lib/utils/general';
-import { getFirstSourceForModel, getFirstSourceSetForModel } from '@/lib/utils/source';
+import {
+  getDefaultSourceForModel,
+  getDefaultSourceSetForModel,
+  getFirstSourceForModel,
+  getFirstSourceSetForModel,
+} from '@/lib/utils/source';
 import { ModelWithPartialRelations } from '@/prisma/generated/zod';
 import { Visibility } from '@prisma/client';
 
 export default async function PageModel({ model }: { model: ModelWithPartialRelations }) {
-  // prisma find graphMetadatas for this model
-  const graphMetadatas = await prisma.graphMetadata.findMany({
-    where: {
-      modelId: model.id,
-      isFeatured: true,
-    },
-  });
+  const [graphMetadatas, modelHeadMetrics] = await Promise.all([
+    prisma.graphMetadata.findMany({
+      where: {
+        modelId: model.id,
+        isFeatured: true,
+      },
+    }),
+    prisma.modelHeadMetrics.findMany({
+      where: {
+        modelId: model.id,
+      },
+      // Only the lightweight, always-displayed metrics are loaded up front. The heavy
+      // per-head detail (histograms, top tokens, extra scalars) is fetched on click via
+      // /api/model/head-metrics/get to keep model page loads fast for large models.
+      select: {
+        layer: true,
+        headIndex: true,
+        inductionScore: true,
+        prevTokenScore: true,
+        patternEntropy: true,
+        selfAttentionScore: true,
+      },
+      orderBy: {
+        updatedAt: 'desc',
+      },
+    }),
+  ]);
 
-  const firstSourceSet = getFirstSourceSetForModel(model, Visibility.UNLISTED, false, false);
-  const firstSource = getFirstSourceForModel(model, Visibility.UNLISTED, false, false);
+  const firstSourceSet = getFirstSourceSetForModel(model, Visibility.PUBLIC, false, false);
+  const firstSource = getFirstSourceForModel(model, Visibility.PUBLIC, false, false);
+  const jumpToSourceSet = getDefaultSourceSetForModel(model, true);
+  const jumpToSource = getDefaultSourceForModel(model, true);
   return (
     <div className="flex w-full flex-col items-center pb-10">
       <BreadcrumbsComponent
@@ -39,13 +67,25 @@ export default async function PageModel({ model }: { model: ModelWithPartialRela
       />
 
       <div className="flex w-full flex-row items-center justify-center border-b border-slate-200 py-6">
-        <div className="flex w-full max-w-screen-lg flex-row items-center justify-between">
-          <div className="flex flex-col items-start">
+        <div className="flex w-full max-w-screen-lg flex-col items-center justify-between gap-y-5 sm:flex-row sm:gap-y-0">
+          <div className="flex flex-col items-center sm:items-start">
             {model.visibility !== Visibility.PUBLIC && (
               <div className="pb-1">{getVisibilityBadge(model.visibility)}</div>
             )}
-            <div className="text-3xl font-bold text-slate-900">{model.id}</div>
-            <div className="mt-2 text-sm font-normal text-slate-500">{model.owner}</div>
+            <div className="text-lg font-bold text-slate-900 sm:text-3xl">{model.id}</div>
+            <div className="text-xs font-normal text-slate-500 sm:mt-2 sm:text-sm">{model.owner}</div>
+          </div>
+          <div className="flex flex-row justify-end gap-x-3">
+            <JumpToPane
+              defaultModelId={model.id}
+              defaultSourceSetName={jumpToSourceSet?.name || ''}
+              defaultSourceId={jumpToSource?.id || ''}
+              vertical
+              filterToFeaturedReleases={false}
+              showRandomFeature={false}
+              showTitleAndCard={false}
+              showModel={false}
+            />
           </div>
         </div>
       </div>
@@ -56,14 +96,17 @@ export default async function PageModel({ model }: { model: ModelWithPartialRela
         </div>
       </div>
 
-      <div className="mt-6 w-full max-w-screen-lg">
-        <JumpToPane
-          defaultModelId={model.id}
-          defaultSourceSetName={firstSourceSet?.name || ''}
-          vertical
-          filterToFeaturedReleases={false}
-        />
-      </div>
+      {modelHeadMetrics.length > 0 && (
+        <div className="mt-6 w-full max-w-screen-lg">
+          <div className="flex w-full flex-col items-center justify-center">
+            <ModelHeadMetricsPane
+              modelId={model.id}
+              metrics={modelHeadMetrics}
+              inferenceEnabled={model.inferenceEnabled}
+            />
+          </div>
+        </div>
+      )}
 
       {graphMetadatas.length > 0 && (
         <div className="mt-6 w-full max-w-screen-lg">
@@ -71,7 +114,7 @@ export default async function PageModel({ model }: { model: ModelWithPartialRela
         </div>
       )}
 
-      <div className="mt-6 w-full max-w-screen-lg">
+      <div className="mt-6 flex w-full max-w-screen-lg flex-col items-start justify-center gap-x-3 gap-y-5 sm:flex-row">
         <SearchExplanationsPane
           initialModelId={model.id}
           initialSourceSetName={model.sourceSets && model.sourceSets.length > 0 ? model.sourceSets[0].name : ''}

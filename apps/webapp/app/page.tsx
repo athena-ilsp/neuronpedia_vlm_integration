@@ -4,27 +4,24 @@ import InferenceActivationAllProvider from '@/components/provider/inference-acti
 import RandomFeatureLink from '@/components/random-feature-link';
 import { Button } from '@/components/shadcn/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/card';
-import {
-  DEFAULT_MODELID,
-  DEFAULT_SOURCE,
-  DEMO_MODE,
-  IS_LOCALHOST,
-  NEXT_PUBLIC_URL,
-  SITE_NAME_VERCEL_DEPLOY,
-} from '@/lib/env';
+import { ASSET_BASE_URL, DEFAULT_MODELID, DEFAULT_SOURCE, DEMO_MODE, IS_LOCALHOST, NEXT_PUBLIC_URL } from '@/lib/env';
 import { getSourceSetNameFromSource } from '@/lib/utils/source';
 import { QuestionMarkCircledIcon } from '@radix-ui/react-icons';
 import {
   Blocks,
   BookOpenText,
   Computer,
+  Folder,
   Github,
-  Megaphone,
-  Microscope,
+  Glasses,
+  Lightbulb,
+  Map,
+  MessagesSquare,
   Newspaper,
   Notebook,
   PictureInPicture,
   RocketIcon,
+  Route,
   School,
   Scroll,
   Search,
@@ -33,7 +30,6 @@ import {
   Speech,
   SquareActivity,
   Wand,
-  WandSparkles,
   Youtube,
 } from 'lucide-react';
 import { Metadata } from 'next';
@@ -42,9 +38,15 @@ import Link from 'next/link';
 import FeatureSelector from '../components/feature-selector/feature-selector';
 import InferenceSearcher from '../components/inference-searcher/inference-searcher';
 import { CAP_BLOG_URL, CAP_PAPER_URL } from './[modelId]/assistant-axis/shared';
+import { JLENS_BLOG_URL, JLENS_PAPER_URL, JLENS_PLUS_PLUS_EXAMPLE_URL } from './[modelId]/jlens/jlens-urls';
+import { NLA_BLOG_URL, NLA_PAPER_URL } from './[modelId]/nla/nla-urls';
+import { getBlogDateString, getPostsMetaData, PostMetaData } from './blog/blog-util';
+import HomeDemoVideo from './home/home-demo-video';
+import HomeJlensWatchIntroButton from './home/home-jlens-watch-intro-button';
 import HomeModels from './home/home-models';
 import HomeNewsletterSignup from './home/home-newsletter-signup';
 import HomeReleases from './home/home-releases';
+import HomeWatchIntroButton from './home/home-watch-intro-button';
 
 export const viewport = {
   width: 'device-width',
@@ -81,9 +83,20 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function Page() {
+export default async function Page() {
+  const posts = (await getPostsMetaData()) as PostMetaData[];
+  const latestPost = posts?.[0]
+    ? {
+        title: posts[0].title,
+        description: posts[0].description,
+        date: posts[0].date,
+        slug: posts[0].slug,
+        dateString: getBlogDateString(posts[0].date),
+      }
+    : undefined;
+
   return (
-    <div className="flex w-full select-none flex-col items-center justify-center bg-slate-100 px-0 pt-8 sm:mt-0 sm:px-0">
+    <div className="flex w-full select-none flex-col items-center justify-center bg-slate-100 px-0 pt-5 sm:mt-0 sm:px-0">
       {IS_LOCALHOST && !DEMO_MODE && (
         <div className="mb-4 flex w-full max-w-screen-sm flex-col items-center justify-center gap-2 rounded-lg border bg-white px-8 py-4 shadow-sm">
           <div className="text-xs font-bold text-slate-400">You are running a local instance of Neuronpedia.</div>
@@ -96,354 +109,527 @@ export default function Page() {
         </div>
       )}
 
-      <HomeNewsletterSignup />
-
-      <div className="flex flex-col items-center justify-center gap-x-5 gap-y-2 sm:flex-row">
-        <svg style={{ display: 'none' }}>
-          <filter id="glass-distortion">
-            <feTurbulence type="turbulence" baseFrequency="0.008" numOctaves="2" result="noise" />
-            <feDisplacementMap in="SourceGraphic" in2="noise" scale="77" />
-          </filter>
-        </svg>
-
-        <div className="relative z-0 order-2 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:order-1 sm:mx-0 sm:mb-8 sm:h-[260px] sm:min-h-[260px] sm:w-[380px] sm:min-w-[380px] sm:px-0">
-          <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-gradient-to-t from-white via-white to-gBlue/40 px-8 py-7 text-center text-slate-600 shadow-md sm:gap-y-0 sm:px-5 sm:py-7">
-            <div className="content">
-              <div className="flex items-center justify-center text-xs font-bold text-sky-800">
-                <span className="flex flex-col items-center justify-center gap-y-[5px] text-xs font-semibold text-slate-600">
-                  <div className="flex flex-row items-center justify-center gap-x-1 rounded-full px-4 py-0.5 text-[10px] font-bold text-gBlue transition-all">
-                    Dec 2025
-                  </div>
+      <div className="mb-1 mt-0 flex w-full max-w-screen-xl flex-col items-center justify-center gap-x-3 gap-y-5 px-3 sm:flex-row">
+        <div className="flex basis-[55%] flex-col items-center justify-center text-center text-sm sm:text-base">
+          <div className="text-lg font-medium text-slate-800 sm:text-[15px]">
+            Neuronpedia is an{' '}
+            <a
+              href="https://github.com/hijohnnylin/neuronpedia"
+              className="transition-all hover:text-slate-900/70 hover:underline"
+              target="_blank"
+              rel="noreferrer"
+            >
+              open source
+            </a>{' '}
+            <CustomTooltip
+              trigger={
+                <span className="font-bold text-sky-700 transition-all hover:cursor-default hover:text-sky-600">
+                  interpretability
                 </span>
-              </div>
-              <div className="mt-2 text-[24px] font-bold text-sky-700 sm:mt-3">
-                <span className="font-bold text-gBlue">Gemma Scope 2</span>
-              </div>
-              <div className="mt-1 text-xs font-medium text-slate-500 sm:mb-1 sm:mt-0">Google DeepMind</div>
+              }
+            >
+              The inner workings of modern AIs are a mystery. This is because AIs are language models that are grown,
+              not designed. The science of understanding what happens inside AI is called interpretability.
+            </CustomTooltip>{' '}
+            platform.
+          </div>
+          <div className="mb-0.5 mt-0 mt-0.5 text-sm font-normal leading-none text-slate-500 sm:text-[12px]">
+            Explore, visualize, and steer the internals of AI models.
+          </div>
+          <div className="mt-2 flex hidden flex-row items-center justify-center gap-x-2.5 gap-y-2 sm:mt-2 sm:flex-row">
+            <Link href="https://github.com/hijohnnylin/neuronpedia" target="_blank" rel="noreferrer">
+              <Button
+                variant="default"
+                size="default"
+                className="flex w-[110px] max-w-[110px] flex-row gap-x-2 bg-slate-700 text-white transition-all hover:bg-slate-900"
+              >
+                <Github className="h-4 w-4" />
+                <div className="flex flex-col gap-y-0.5">
+                  <span className="text-xs leading-none">GitHub</span>
+                </div>
+              </Button>
+            </Link>
+            {/* <Link href="https://docs.neuronpedia.org" target="_blank" rel="noreferrer">
+              <Button variant="default" size="sm" className="w-[165px] gap-x-2 bg-sky-600 text-white hover:bg-sky-700">
+                <BookOpenText className="h-5 w-5" />
+                <span>Get Started</span>
+              </Button>
+            </Link> */}
+            <Link href="/gemma-scope">
+              <Button
+                variant="default"
+                size="default"
+                className="flex w-[135px] max-w-[135px] flex-row gap-x-2 bg-sky-600 px-2 text-xs text-white transition-all hover:bg-sky-700"
+              >
+                <Lightbulb className="h-4 w-4" />
+                <span>New to Interp?</span>
+              </Button>
+            </Link>
+            <Link href="/explorer" className="">
+              <Button
+                variant="default"
+                size="default"
+                title="[BETA] Browse the latest tools, papers, replications, problems and more."
+                className="relative w-[120px] max-w-[120px] flex-row gap-x-2 overflow-hidden bg-indigo-500 px-2 text-xs text-white transition-all hover:bg-indigo-600"
+              >
+                <Map className="-ml-1 h-4 w-4" />
+                <div className="flex flex-col gap-y-0.5">
+                  <span className="text-[11px] leading-none">Explorer</span>
+                  <span className="text-[8px] leading-none text-indigo-100">Tools & Papers</span>
+                </div>
+                <div className="absolute -right-2 -top-0.5" style={{ transform: 'rotate(35deg)' }}>
+                  <span className="bg-amber-300 px-3 py-0.5 pl-4 text-[7px] font-medium leading-none text-slate-800">
+                    BETA
+                  </span>
+                </div>
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
 
-              <div className="mt-4 flex flex-col items-center justify-center gap-3 sm:mt-3 sm:grid sm:grid-cols-2 sm:gap-y-1.5">
-                <Link href="/gemma-scope-2" className="">
-                  <button type="button" className="h-12 min-h-12 w-36 transition-all hover:scale-105 sm:w-auto">
-                    <div className="flex flex-row items-center justify-center rounded-xl bg-gGreen px-5 py-2 text-white shadow sm:px-6">
-                      <WandSparkles className="mr-2.5 h-5 w-5" />
-                      <div className="text-[12px] font-semibold leading-snug">
-                        Browse
-                        <br />
-                        Release
-                      </div>
+      <div className="mx-2 mb-2 mt-2 flex w-full max-w-screen-sm flex-col items-center justify-center overflow-hidden border border-slate-200 bg-white shadow-md sm:mb-1 sm:mt-3 sm:rounded-xl">
+        <HomeNewsletterSignup latestPost={latestPost} />
+      </div>
+
+      <div className="flex w-full flex-col items-center justify-center px-1.5 sm:px-0">
+        <div className="mt-0 w-full rounded-b-[40px] rounded-t-[40px] px-0 pb-0 pt-1 sm:mb-9 sm:mt-6 sm:w-auto sm:max-w-screen-xl sm:pb-0 sm:pt-0">
+          {/* <div
+            className="w-full rounded-full pb-0 pt-0 text-center text-[9px] font-bold uppercase text-[#262625]/40"
+            title="Fully vetted and stabilized projects and collaborations."
+          >
+            Featured Release - July 2026
+          </div> */}
+          <div className="flex flex-col items-center justify-center gap-x-4 gap-y-0 px-1 pt-1.5 sm:flex-col sm:gap-y-0 sm:px-0 sm:pt-0">
+            <div className="flex w-full flex-row items-center justify-center sm:pb-0 sm:pt-0">
+              <div className="relative z-0 mb-3 mt-4 flex w-full flex-1 flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-0 sm:mt-2 sm:h-[300px] sm:min-h-[300px] sm:min-w-[900px] sm:max-w-[900px] sm:px-0">
+                <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-14 gap-y-1 overflow-hidden rounded-3xl bg-[#e5e4df] px-3 py-7 text-center text-slate-600 shadow-[0_8px_36px_-8px_#444443b3] sm:flex-row sm:gap-y-0 sm:py-0 sm:pl-16">
+                  {/* <div className="absolute -right-2 -top-0.5" style={{ transform: 'rotate(35deg)' }}>
+                    <span className="bg-amber-300 px-3 py-0.5 pl-4 text-[7px] font-medium leading-none text-slate-800">
+                      FEATURED
+                    </span>
+                  </div> */}
+                  <div className="absolute left-0 top-0 cursor-help flex-row items-center justify-center rounded-br-3xl rounded-tl-3xl bg-[#666663]/20 px-8 py-[6px] text-[11px] font-semibold text-[#262625]/70">
+                    Gurnee et al.
+                  </div>
+                  <div className="content order-2 sm:order-1">
+                    <div className="mt-1 text-[26px] font-bold leading-tight tracking-tight text-[#666663] sm:mt-1 sm:mt-4 sm:whitespace-nowrap sm:px-10 sm:text-[32px] sm:leading-normal">
+                      Jacobian Lens
                     </div>
-                  </button>
-                </Link>
-                <a
-                  href="https://colab.research.google.com/drive/1NhWjg7n0nhfW--CjtsOdw5A5J_-Bzn4r"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className=""
-                >
-                  <button type="button" className="h-12 min-h-12 w-36 transition-all hover:scale-105 sm:w-auto">
-                    <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="flex w-full flex-row items-center justify-center rounded-xl bg-gYellow px-5 py-2 text-white shadow sm:px-5">
-                        <Notebook className="mr-2.5 h-5 w-5" />
-                        <div className="text-[12px] font-semibold leading-snug">
-                          Tutorial
-                          <br />
-                          Notebook
+                    <div className="mt-1.5 text-sm font-medium leading-snug text-[#666663] sm:mt-0.5 sm:whitespace-nowrap sm:text-[13.5px] sm:leading-none">
+                      Revealing a Global Workspace in Language Models
+                    </div>
+
+                    <Link href="/qwen3.6-27b/jlens" className="flex flex-row items-center justify-center gap-x-2">
+                      <button
+                        type="button"
+                        className="mt-3.5 h-16 min-h-16 w-[190px] min-w-[190px] transition-all sm:mb-0 sm:mb-2.5 sm:w-auto sm:min-w-0"
+                      >
+                        <div className="flex h-14 min-h-14 flex-row items-center justify-center gap-x-2 rounded-xl bg-[#bf4d43] px-6 py-2 text-white shadow-sm shadow-[#666663]/60 transition-all hover:scale-105 hover:bg-[#bf4d43]/90">
+                          <Search className="h-7 w-7" />
+                          <div className="text-base font-bold leading-snug">Launch Lens</div>
                         </div>
-                      </div>
+                      </button>
+                    </Link>
+
+                    <div className="mt-2 flex flex-col items-center justify-center gap-y-1 pb-1 sm:mt-2.5 sm:flex-row sm:gap-x-2">
+                      <HomeJlensWatchIntroButton />
+
+                      <Link href={JLENS_BLOG_URL} target="_blank" rel="noreferrer noopener" className="">
+                        <button
+                          type="button"
+                          className="mt-1 h-11 max-h-11 min-h-11 w-[136px] min-w-[136px] transition-all hover:scale-105 sm:mt-0 sm:w-auto sm:min-w-0"
+                        >
+                          <div className="flex h-11 max-h-11 min-h-11 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-2 py-2 text-[#262625] shadow-sm shadow-[#666663]/60 sm:px-4">
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              fill="none"
+                              viewBox="0 0 24 24"
+                              id="Anthropic-Icon--Streamline-Svg-Logos"
+                              height="24"
+                              width="24"
+                              className="h-5 min-h-5 w-5 min-w-5 flex-shrink-0"
+                            >
+                              <desc>Anthropic Icon Streamline Icon: https://streamlinehq.com</desc>
+                              <path
+                                fill="#181818"
+                                d="m13.788825 3.932 6.43325 16.136075h3.5279L17.316725 3.932H13.788825Z"
+                                strokeWidth="0.25"
+                              />
+                              <path
+                                fill="#181818"
+                                d="m6.325375 13.682775 2.20125 -5.67065 2.201275 5.67065H6.325375ZM6.68225 3.932 0.25 20.068075h3.596525l1.3155 -3.3886h6.729425l1.315275 3.3886h3.59655L10.371 3.932H6.68225Z"
+                                strokeWidth="0.25"
+                              />
+                            </svg>
+                            <div className="text-[12px] font-semibold leading-tight">Blog</div>
+                          </div>
+                        </button>
+                      </Link>
+
+                      <Link href={JLENS_PAPER_URL} target="_blank" rel="noreferrer noopener" className="">
+                        <button
+                          type="button"
+                          className="mt-1 h-11 max-h-11 min-h-11 w-[130px] min-w-[130px] transition-all hover:scale-105 sm:mt-0 sm:w-auto sm:min-w-0"
+                        >
+                          <div className="flex h-11 max-h-11 min-h-11 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-2 py-2 text-[#262625] shadow-sm shadow-[#666663]/60 sm:px-4">
+                            <Newspaper className="h-5 min-h-5 w-5 min-w-5" />
+                            <div className="text-[12px] font-semibold leading-tight">Paper</div>
+                          </div>
+                        </button>
+                      </Link>
+                      {/* <Link href={JLENS_GITHUB_URL} target="_blank" rel="noreferrer noopener" className="">
+                        <button
+                          type="button"
+                          className="mt-1 h-11 max-h-11 min-h-11 w-[136px] min-w-[136px] transition-all hover:scale-105 sm:mt-0 sm:w-auto sm:min-w-0"
+                        >
+                          <div className="flex h-11 max-h-11 min-h-11 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-2 py-2 text-[#262625] shadow-sm shadow-[#666663]/60 sm:px-3">
+                            <CodeXml className="h-5 w-5" />
+                            <div className="text-[12px] font-semibold leading-tight">Code</div>
+                          </div>
+                        </button>
+                      </Link>
+                      <Link href={JLENS_HF_URL} target="_blank" rel="noreferrer noopener" className="">
+                        <button
+                          type="button"
+                          className="mt-1 h-11 max-h-11 min-h-11 w-[136px] min-w-[136px] transition-all hover:scale-105 sm:mt-0 sm:w-auto sm:min-w-0"
+                        >
+                          <div className="flex h-11 max-h-11 min-h-11 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-2 py-2 text-[#262625] shadow-sm shadow-[#666663]/60 sm:px-3">
+                            <Scale className="h-5 w-5" />
+                            <div className="text-[12px] font-semibold leading-tight">Weights</div>
+                          </div>
+                        </button>
+                      </Link> */}
+                      <Link href={JLENS_PLUS_PLUS_EXAMPLE_URL} target="_blank" rel="noreferrer noopener" className="">
+                        <button
+                          type="button"
+                          className="relative mt-1 h-11 max-h-11 min-h-11 w-[130px] min-w-[130px] transition-all hover:scale-105 sm:mt-0 sm:w-auto sm:min-w-0"
+                        >
+                          <span className="absolute -right-1.5 -top-1.5 z-10 flex h-3.5 items-center justify-center whitespace-nowrap rounded-full bg-red-600 px-1.5 text-[8px] font-bold text-white">
+                            OCT &apos;26
+                          </span>
+                          <div className="flex h-11 max-h-11 min-h-11 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-2 py-2 text-[#262625] shadow-sm shadow-[#666663]/60 sm:gap-x-1 sm:px-4">
+                            <Glasses className="h-5 min-h-5 w-5 min-w-5" />
+                            <div className="text-[12px] font-semibold leading-tight sm:text-[11px] sm:leading-[12px]">
+                              J++ Lens
+                            </div>
+                          </div>
+                        </button>
+                      </Link>
                     </div>
-                  </button>
-                </a>
-                <a
-                  href="https://huggingface.co/google/gemma-scope-2"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className=""
-                >
-                  <button type="button" className="h-12 min-h-12 w-36 transition-all hover:scale-105 sm:w-auto">
-                    <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="sm:px- flex w-full flex-row items-center justify-center rounded-xl bg-gRed px-5 py-2 text-white shadow">
-                        <SmileIcon className="mr-2.5 h-5 w-5" />
-                        <div className="text-[12px] font-semibold leading-snug">
-                          Hugging
-                          <br />
-                          Face
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                </a>
-                <a
-                  href="https://deepmind.google/blog/gemma-scope-2-helping-the-ai-safety-community-deepen-understanding-of-complex-language-model-behavior/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className=""
-                >
-                  <button type="button" className="h-12 min-h-12 w-36 transition-all hover:scale-105 sm:w-auto">
-                    <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="sm:px- flex w-full flex-row items-center justify-center rounded-xl bg-gBlue px-5 py-2 text-white shadow">
-                        <Megaphone className="mr-2.5 h-5 w-5" />
-                        <div className="text-[12px] font-semibold leading-snug">
-                          DeepMind
-                          <br />
-                          Blog
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                </a>
+                  </div>
+                  <div className="order-1 h-full w-full overflow-hidden py-2 sm:order-2">
+                    <HomeDemoVideo src={`${ASSET_BASE_URL}/jlens/homedemo.mp4`} />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="relative z-0 order-1 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:order-2 sm:mx-0 sm:mb-8 sm:h-[280px] sm:min-h-[280px] sm:w-[400px] sm:min-w-[440px] sm:px-0">
-          <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-[#e5e4df] px-8 py-7 text-center text-slate-600 shadow-md sm:gap-y-0 sm:px-5 sm:py-7">
-            <div className="content">
-              <div className="flex items-center justify-center text-xs font-bold text-[#666663]">January 2026</div>
-              <div className="mt-2 text-[32px] font-bold text-sky-700 sm:mt-3">
-                <span className="font-bold text-[#bf4d43]">Assistant Axis</span>
+        <div className="mb-6 flex w-full max-w-screen-2xl flex-col items-center justify-center gap-x-3 sm:mb-10 sm:flex-row sm:px-3">
+          <div className="relative z-0 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-2 sm:h-[210px] sm:min-h-[210px] sm:min-w-[320px] sm:max-w-[320px] sm:flex-1 sm:px-0">
+            <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-[#f3dfe3] px-3 py-7 text-center text-slate-600 shadow-sm shadow-[#8f5763]/30 sm:gap-y-0 sm:px-5 sm:py-7">
+              <div className="absolute left-0 top-0 cursor-help flex-row items-center justify-center rounded-br-3xl rounded-tl-3xl bg-[#e4c0c7] px-7 py-[6px] text-[11px] font-semibold text-[#8a4a57]">
+                Fraser-Taliente, Kantamneni, Ong et al.
               </div>
-              <div className="mt-1 text-[13px] font-medium text-[#666663] sm:mt-0">Lu et al.</div>
+              <div className="content">
+                <div className="mt-2 text-[22px] font-bold leading-snug sm:mt-5 sm:text-[17px]">
+                  <span className="font-bold text-[#b04a5b]">Natural Language Autoencoders</span>
+                </div>
+                <div className="mt-0.5 text-sm font-medium leading-tight text-[#b04a5b] sm:mt-1 sm:text-[12px]">
+                  Translate a Model&apos;s Internal Thoughts Into Text
+                </div>
 
-              <div className="mt-2 flex flex-col items-center justify-center gap-y-3 sm:mt-5 sm:flex-row sm:gap-x-2.5">
-                <Link href={CAP_BLOG_URL} className="">
+                <div className="mt-4 flex flex-col items-center justify-center gap-y-1 sm:mt-5 sm:flex-row sm:gap-x-2.5">
+                  <Link href="/llama3.3-70b-it/nla" className="">
+                    <button type="button" className="h-16 min-h-16 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-16 min-h-16 flex-row items-center justify-center gap-x-2 rounded-xl bg-[#b04a5b] px-5 py-2 text-white shadow-sm shadow-[#5f333b]/30">
+                        <MessagesSquare className="h-6 w-6" />
+                        <div className="text-[13.5px] font-semibold leading-snug">
+                          Launch
+                          <br />
+                          Chat
+                        </div>
+                      </div>
+                    </button>
+                  </Link>
+                  <HomeWatchIntroButton />
+                  <Link href={NLA_BLOG_URL} target="_blank" rel="noreferrer noopener" className="">
+                    <button type="button" className="h-14 min-h-14 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-12 min-h-12 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#c46e7c] px-5 py-2 text-white shadow-sm shadow-[#5f333b]/30 sm:px-3">
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          id="Anthropic-Icon--Streamline-Svg-Logos"
+                          height="24"
+                          width="24"
+                          className="flex-shrink-0"
+                        >
+                          <desc>Anthropic Icon Streamline Icon: https://streamlinehq.com</desc>
+                          <path
+                            fill="#FFFFFF"
+                            d="m13.788825 3.932 6.43325 16.136075h3.5279L17.316725 3.932H13.788825Z"
+                            strokeWidth="0.25"
+                          />
+                          <path
+                            fill="#FFFFFF"
+                            d="m6.325375 13.682775 2.20125 -5.67065 2.201275 5.67065H6.325375ZM6.68225 3.932 0.25 20.068075h3.596525l1.3155 -3.3886h6.729425l1.315275 3.3886h3.59655L10.371 3.932H6.68225Z"
+                            strokeWidth="0.25"
+                          />
+                        </svg>
+                        <span className="text-[12px] font-semibold leading-tight sm:hidden">Read Post</span>
+                      </div>
+                    </button>
+                  </Link>
+                  <Link href={NLA_PAPER_URL} target="_blank" rel="noreferrer noopener" className="">
+                    <button type="button" className="h-12 min-h-12 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-12 min-h-12 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#c46e7c] px-5 py-2 text-white shadow-sm shadow-[#5f333b]/30 sm:px-3">
+                        <Newspaper className="h-5 w-5" />
+                        <span className="text-[12px] font-semibold leading-tight sm:hidden">Read Paper</span>
+                      </div>
+                    </button>
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="relative z-0 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-2 sm:h-[210px] sm:min-h-[210px] sm:min-w-[320px] sm:max-w-[320px] sm:flex-1 sm:px-0">
+            <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-amber-600/20 px-3 py-7 text-center text-slate-600 shadow-sm shadow-[#666663]/50 sm:gap-y-0 sm:px-5 sm:py-7">
+              <div className="absolute left-0 top-0 cursor-help flex-row items-center justify-center rounded-br-3xl rounded-tl-3xl bg-amber-600/20 px-7 py-[6px] text-[11px] font-semibold text-amber-700/80">
+                Lu et al.
+              </div>
+              <div className="content">
+                <div className="mt-2 text-[24px] font-bold leading-snug sm:mt-5 sm:text-[20px]">
+                  <span className="font-bold text-amber-600">Assistant Axis</span>
+                </div>
+                <div className="mt-0 text-sm font-medium leading-tight text-amber-700 sm:mt-0.5 sm:text-[12px]">
+                  Monitor & Stabilize the Character of an LLM
+                </div>
+
+                <div className="mt-4 flex flex-col items-center justify-center gap-y-1 sm:mt-6 sm:flex-row sm:gap-x-2.5">
+                  <Link href="/llama3.3-70b-it/assistant-axis" className="">
+                    <button type="button" className="h-16 min-h-16 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-16 min-h-16 flex-row items-center justify-center gap-x-2 rounded-xl bg-amber-700/90 px-5 py-2 text-white shadow-sm shadow-amber-800/30">
+                        <SquareActivity className="h-6 w-6" style={{ transform: 'rotate(90deg)' }} />
+                        <div className="text-[13.5px] font-semibold leading-snug">
+                          Launch
+                          <br />
+                          Monitor
+                        </div>
+                      </div>
+                    </button>
+                  </Link>
+                  <Link href={CAP_BLOG_URL} target="_blank" rel="noreferrer noopener" className="">
+                    <button type="button" className="h-14 min-h-14 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-12 min-h-12 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-amber-600 px-5 py-2 text-white shadow-sm shadow-amber-800/30 sm:px-3">
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          id="Anthropic-Icon--Streamline-Svg-Logos"
+                          height="24"
+                          width="24"
+                          className="flex-shrink-0"
+                        >
+                          <desc>Anthropic Icon Streamline Icon: https://streamlinehq.com</desc>
+                          <path
+                            fill="#FFFFFF"
+                            d="m13.788825 3.932 6.43325 16.136075h3.5279L17.316725 3.932H13.788825Z"
+                            strokeWidth="0.25"
+                          />
+                          <path
+                            fill="#FFFFFF"
+                            d="m6.325375 13.682775 2.20125 -5.67065 2.201275 5.67065H6.325375ZM6.68225 3.932 0.25 20.068075h3.596525l1.3155 -3.3886h6.729425l1.315275 3.3886h3.59655L10.371 3.932H6.68225Z"
+                            strokeWidth="0.25"
+                          />
+                        </svg>
+                        <span className="text-[12px] font-semibold leading-tight sm:hidden">Read Post</span>
+                      </div>
+                    </button>
+                  </Link>
+                  <Link href={CAP_PAPER_URL} target="_blank" rel="noreferrer noopener" className="">
+                    <button type="button" className="h-12 min-h-12 transition-all hover:scale-105 sm:w-auto">
+                      <div className="flex h-12 min-h-12 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-amber-600 px-5 py-2 text-white shadow-sm shadow-amber-800/30 sm:px-3">
+                        <Newspaper className="h-5 w-5" />
+                        <span className="text-[12px] font-semibold leading-tight sm:hidden">Read Paper</span>
+                      </div>
+                    </button>
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="relative z-0 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-2 sm:h-[210px] sm:min-h-[210px] sm:min-w-[320px] sm:max-w-[320px] sm:flex-1 sm:px-0">
+            <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-emerald-600/20 px-3 py-7 text-center text-emerald-700 shadow-sm shadow-emerald-700/40 sm:gap-y-0 sm:px-5 sm:py-7">
+              <div className="absolute left-0 top-0 cursor-help flex-row items-center justify-center rounded-br-3xl rounded-tl-3xl bg-emerald-600/30 px-7 py-[6px] text-[11px] font-semibold text-emerald-700/80">
+                Multi-Org
+              </div>
+              <div className="mt-2 text-[24px] font-bold leading-snug sm:mt-4 sm:pt-0.5 sm:text-[20px]">
+                Circuit Tracer
+              </div>
+              <div className="mt-0 text-sm font-medium leading-tight sm:mt-0.5 sm:text-[12px]">
+                Trace a Model's Internal Reasoning Steps
+              </div>
+
+              <div className="mt-3 flex w-full flex-col items-center justify-center gap-y-2 sm:mt-5 sm:flex-row sm:gap-x-2">
+                <a href="/gemma-2-2b/graph" className="text-white">
                   <button
                     type="button"
-                    className="h-14 min-h-14 w-28 min-w-28 transition-all hover:scale-105 sm:w-auto"
+                    className="h-16 min-h-16 w-full rounded-xl bg-emerald-800 shadow-sm shadow-emerald-700/40 transition-all hover:scale-105 hover:bg-emerald-900"
                   >
-                    <div className="flex h-14 min-h-14 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-5 py-2 text-[#262625] shadow sm:px-3">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        id="Anthropic-Icon--Streamline-Svg-Logos"
-                        height="24"
-                        width="24"
-                        className="flex-shrink-0"
-                      >
-                        <desc>Anthropic Icon Streamline Icon: https://streamlinehq.com</desc>
-                        <path
-                          fill="#181818"
-                          d="m13.788825 3.932 6.43325 16.136075h3.5279L17.316725 3.932H13.788825Z"
-                          stroke-width="0.25"
-                        />
-                        <path
-                          fill="#181818"
-                          d="m6.325375 13.682775 2.20125 -5.67065 2.201275 5.67065H6.325375ZM6.68225 3.932 0.25 20.068075h3.596525l1.3155 -3.3886h6.729425l1.315275 3.3886h3.59655L10.371 3.932H6.68225Z"
-                          stroke-width="0.25"
-                        />
-                      </svg>
-                      <div className="text-[12px] font-semibold leading-snug">Anthropic</div>
-                    </div>
-                  </button>
-                </Link>
-                <Link href="/llama3.3-70b-it/assistant-axis" className="">
-                  <button
-                    type="button"
-                    className="h-16 min-h-16 w-32 min-w-32 transition-all hover:scale-105 sm:w-auto"
-                  >
-                    <div className="flex h-16 min-h-16 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#CC785C] px-5 py-2 text-[#000000] shadow sm:px-3">
-                      <SquareActivity className="h-5 w-5" />
-                      <div className="text-[14px] font-semibold leading-snug">
+                    <div className="flex flex-row items-center justify-center px-5 py-2 font-bold leading-none">
+                      <Route className="mr-2.5 h-6 w-6" />
+                      <div className="text-[13.5px] font-semibold leading-snug text-white">
                         Launch
                         <br />
-                        Demo
-                      </div>
-                    </div>
-                  </button>
-                </Link>
-                <Link href={CAP_PAPER_URL} className="">
-                  <button
-                    type="button"
-                    className="h-14 min-h-14 w-28 min-w-28 transition-all hover:scale-105 sm:w-auto"
-                  >
-                    <div className="flex h-14 min-h-14 flex-row items-center justify-center gap-x-1.5 rounded-xl bg-[#D4A274] px-5 py-2 text-[#262625] shadow sm:px-3">
-                      <Scroll className="h-5 w-5" />
-                      <div className="text-[12px] font-semibold leading-snug">Paper</div>
-                    </div>
-                  </button>
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="relative z-0 order-3 mb-3 mt-3 flex min-h-[350px] w-full flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-8 sm:h-[260px] sm:min-h-[260px] sm:w-[380px] sm:min-w-[380px] sm:px-0">
-          <div
-            style={{ backgroundImage: `url('/usedby/landscapebg.jpg')` }}
-            className="bg-size-[100%] absolute inset-[1px] -z-10 mx-3 rounded-[20px] bg-cover bg-top opacity-100 brightness-75 -hue-rotate-[5deg] saturate-[2.0] sm:mx-0 sm:px-0"
-          />
-
-          <div className="glass-card relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-lg px-2 py-16 shadow-sm sm:gap-y-0 sm:px-5 sm:py-7">
-            <div className="glass-filter" />
-            <div className="glass-overlay" />
-            <div className="glass-specular" />
-            <div className="glass-content">
-              <div className="text-xs font-medium" style={{ textShadow: '0 1px 2px rgba(0, 0, 0, 0.2)' }}>
-                August 2025
-              </div>
-              <div
-                className="mt-1.5 text-base font-bold leading-snug sm:text-[18px]"
-                style={{ textShadow: '0 2px 3px rgba(0, 0, 0, 0.3)' }}
-              >
-                The Circuit Analysis
-                <br className="hidden sm:block" />
-                Research Landscape
-              </div>
-              <div
-                className="mt-1.5 text-sm font-medium sm:text-[12px]"
-                style={{ textShadow: '0 2px 3px rgba(0, 0, 0, 0.25)' }}
-              >
-                Anthropic, EleutherAI, Goodfire AI, Google DeepMind
-              </div>
-
-              <div className="mt-5 flex flex-col gap-y-2 sm:flex-row sm:gap-x-3">
-                <Link href="/graph/info" className="text-white">
-                  <button type="button" className="glass-button h-12 min-h-12">
-                    <div className="glass-filter" />
-                    <div className="glass-overlay" />
-                    <div className="glass-specular" />
-                    <div className="glass-content flex flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="flex flex-row items-center justify-center px-1.5">
-                        <Newspaper className="mr-2 h-5 min-h-5 w-5 min-w-5" />
-                        <div
-                          className="text-[11px] font-bold leading-tight text-white"
-                          style={{ textShadow: '0 1px 2px rgba(0, 0, 0, 0.2)' }}
-                        >
-                          Read Post
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                </Link>
-                <a href="/gemma-2-2b/graph" className="text-white">
-                  <button type="button" className="glass-button h-12 min-h-12">
-                    <div className="glass-filter" />
-                    <div className="glass-overlay" />
-                    <div className="glass-specular" />
-                    <div className="glass-content flex flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="flex flex-row items-center justify-center">
-                        <RocketIcon className="mr-2 h-5 w-5" />
-                        <div
-                          className="text-[11px] font-bold leading-tight text-white"
-                          style={{ textShadow: '0 1px 2px rgba(0, 0, 0, 0.2)' }}
-                        >
-                          Circuit
-                          <br />
-                          Tracer
-                        </div>
+                        Tracer
                       </div>
                     </div>
                   </button>
                 </a>
+
                 <a
                   href="https://www.youtube.com/playlist?list=PL05yUGfKO5wP6S5_12z7LG30LZigRYx1e"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-white"
                 >
-                  <button type="button" className="glass-button h-12 min-h-12">
-                    <div className="glass-filter" />
-                    <div className="glass-overlay" />
-                    <div className="glass-specular" />
-                    <div className="glass-content flex flex-row items-center justify-center px-0 py-0 font-bold leading-none">
-                      <div className="flex flex-row items-center justify-center">
-                        <Youtube className="mr-2 h-5 w-5" />
-                        <div
-                          className="text-[11px] font-bold leading-tight text-white"
-                          style={{ textShadow: '0 1px 2px rgba(0, 0, 0, 0.2)' }}
-                        >
-                          Watch
-                          <br />
-                          Demo
-                        </div>
-                      </div>
-                    </div>
+                  <button
+                    type="button"
+                    className="flex h-12 min-h-12 flex-row items-center justify-center rounded-xl bg-emerald-600 px-0 px-3 py-0 font-bold leading-none shadow-sm shadow-emerald-700/40 transition-all hover:scale-105 hover:bg-emerald-700"
+                  >
+                    <Youtube className="h-6 w-6" />
+                    <span className="ml-1.5 text-[12px] font-semibold leading-tight sm:hidden">Watch Demo</span>
                   </button>
                 </a>
+
+                <Link href="/graph/info" className="text-white">
+                  <button
+                    type="button"
+                    className="h-12 min-h-12 rounded-xl bg-emerald-600 px-3 shadow-sm shadow-emerald-700/40 transition-all hover:scale-105 hover:bg-emerald-700"
+                  >
+                    <div className="flex flex-row items-center justify-center px-0 py-0 font-bold leading-none">
+                      <Newspaper className="h-5 min-h-5 w-5 min-w-5" />
+                      <span className="ml-1.5 text-[12px] font-semibold leading-tight sm:hidden">Read Paper</span>
+                    </div>
+                  </button>
+                </Link>
               </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <div className="flex w-full flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 bg-slate-100 px-0 py-8 sm:mb-10 sm:mt-0 sm:flex-col sm:gap-y-1.5 sm:px-3 sm:py-6 sm:pt-2">
-        <div className="mb-2 mt-0 flex flex-col items-center justify-center text-center text-sm sm:text-base">
-          <div className="text-lg font-medium text-slate-800 sm:text-xl">
-            {SITE_NAME_VERCEL_DEPLOY ? (
-              <div className="pb-1 text-4xl font-semibold text-[#7B3F00]">{SITE_NAME_VERCEL_DEPLOY}</div>
-            ) : (
-              <>
-                Neuronpedia is an{' '}
-                <a
-                  href="https://github.com/hijohnnylin/neuronpedia#readme"
-                  className="transition-all hover:text-slate-900/70 hover:underline"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  open source
-                </a>{' '}
-                <CustomTooltip
-                  trigger={
-                    <span className="font-bold text-sky-700 transition-all hover:cursor-pointer hover:text-sky-600">
-                      interpretability
-                    </span>
-                  }
-                >
-                  The inner workings of modern AIs are a mystery. This is because AIs are language models that are
-                  grown, not designed. The science of understanding what happens inside AI is called interpretability.
-                </CustomTooltip>{' '}
-                platform.
-              </>
-            )}
-          </div>
-          <div className="mt-1 text-sm font-normal text-slate-600 sm:text-base">
-            {SITE_NAME_VERCEL_DEPLOY ? (
-              <div className="leading-relaxed">
-                Welcome to your very own Neuronpedia instance.
-                <br />
-                Check out the{' '}
-                <a
-                  target="_blank"
-                  rel="noreferrer"
-                  href="https://github.com/hijohnnylin/neuronpedia#readme"
-                  className="font-semibold text-sky-700 underline"
-                >
-                  README
-                </a>{' '}
-                to start building and customizing Neuronpedia.
+          <div className="relative z-0 mb-3 mt-3 flex w-full flex-col items-center justify-center rounded-lg px-3 sm:mx-0 sm:mb-2 sm:h-[210px] sm:min-h-[210px] sm:min-w-[320px] sm:max-w-[320px] sm:flex-1 sm:px-0">
+            <div className="relative z-0 mb-0 flex h-full w-full min-w-full max-w-screen-sm flex-1 flex-col items-center justify-center gap-x-8 gap-y-1 rounded-3xl bg-gBlue/10 px-3 py-7 text-center text-slate-600 shadow-sm shadow-gBlue/40 sm:gap-y-0 sm:px-5 sm:py-7">
+              <div className="absolute left-0 top-0 cursor-help flex-row items-center justify-center rounded-br-3xl rounded-tl-3xl bg-gBlue/15 px-6 py-[6px] text-[11px] font-semibold text-gBlue/80">
+                Google Deepmind
               </div>
-            ) : (
-              'Explore, steer, and experiment on AI models.'
-            )}
-          </div>
-        </div>
-        <div className="flex flex-col gap-x-2.5 gap-y-2 sm:flex-row">
-          <Link href="https://github.com/hijohnnylin/neuronpedia" target="_blank" rel="noreferrer">
-            <Button
-              variant="default"
-              size="lg"
-              className="flex w-[165px] max-w-[165px] flex-row gap-x-2 bg-slate-800 text-white transition-all hover:scale-105 hover:bg-slate-900"
-            >
-              <Github className="h-5 w-5" />
-              <div className="flex flex-col gap-y-0.5">
-                <span className="text-sm leading-none">GitHub</span>
+              <div className="content">
+                <div className="mt-2 text-[24px] font-bold sm:mt-2 sm:text-[20px]">
+                  <span className="font-bold text-gBlue">Gemma Scope 2</span>
+                </div>
+                <div className="mt-1 text-[13px] font-medium leading-tight text-slate-500 sm:mb-1 sm:mt-0.5 sm:text-[12px]">
+                  SAEs and Transcoders for Gemma 3
+                </div>
+
+                <div className="mt-4 flex flex-row items-center justify-center gap-3 gap-x-2 sm:mt-6">
+                  <Link href="/gemma-scope-2" className="">
+                    <button
+                      type="button"
+                      className="h-14 min-h-14 w-28 min-w-28 transition-all hover:scale-105"
+                      title="Browse the Release on Neuronpedia"
+                    >
+                      <div className="flex h-14 min-h-14 flex-row items-center justify-center rounded-xl bg-gBlue px-3 py-2.5 text-white shadow">
+                        <Folder className="mr-2 h-6 w-6" />
+                        <div className="text-[12.5px] font-semibold leading-snug">
+                          Browse
+                          <br />
+                          Data
+                        </div>
+                      </div>
+                    </button>
+                  </Link>
+
+                  <a
+                    href="https://deepmind.google/blog/gemma-scope-2-helping-the-ai-safety-community-deepen-understanding-of-complex-language-model-behavior/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className=""
+                  >
+                    <button
+                      type="button"
+                      className="h-12 max-h-12 min-h-12 w-12 min-w-12 max-w-12 transition-all hover:scale-105"
+                      title="Read Google DeepMind Blog Post"
+                    >
+                      <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
+                        <div className="flex h-12 min-h-12 w-12 min-w-12 max-w-12 flex-row items-center justify-center rounded-xl bg-gYellow py-2.5 text-white shadow">
+                          <svg xmlns="http://www.w3.org/2000/svg" height="20" width="20" viewBox="0 0 24 24">
+                            <path
+                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                              fill="#FFFFFF"
+                            />
+                            <path
+                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                              fill="#FFFFFF"
+                            />
+                            <path
+                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                              fill="#FFFFFF"
+                            />
+                            <path
+                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                              fill="#FFFFFF"
+                            />
+                            <path d="M1 1h22v22H1z" fill="none" />
+                          </svg>
+                        </div>
+                      </div>
+                    </button>
+                  </a>
+                  <a
+                    href="https://huggingface.co/google/gemma-scope-2"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className=""
+                    title="View Hugging Face Release"
+                  >
+                    <button
+                      type="button"
+                      className="h-12 max-h-12 min-h-12 w-12 min-w-12 max-w-12 transition-all hover:scale-105"
+                    >
+                      <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
+                        <div className="flex h-12 min-h-12 w-12 min-w-12 max-w-12 flex-row items-center justify-center rounded-xl bg-gRed py-2.5 text-white shadow">
+                          <SmileIcon className="h-5 w-5" />
+                        </div>
+                      </div>
+                    </button>
+                  </a>
+
+                  <a
+                    href="https://colab.research.google.com/drive/1NhWjg7n0nhfW--CjtsOdw5A5J_-Bzn4r"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className=""
+                  >
+                    <button
+                      type="button"
+                      className="h-12 max-h-12 min-h-12 w-12 min-w-12 max-w-12 transition-all hover:scale-105"
+                      title="Open Colab Tutorial Notebook"
+                    >
+                      <div className="flex w-full flex-row items-center justify-center px-0 py-0 font-bold leading-none">
+                        <div className="flex h-12 min-h-12 w-12 min-w-12 max-w-12 flex-row items-center justify-center rounded-xl bg-gGreen py-2.5 text-white shadow">
+                          <Notebook className="h-5 w-5" />
+                        </div>
+                      </div>
+                    </button>
+                  </a>
+                </div>
               </div>
-            </Button>
-          </Link>
-          <Link href="https://docs.neuronpedia.org" target="_blank" rel="noreferrer">
-            <Button variant="default" size="lg" className="w-[165px] gap-x-2 bg-sky-600 text-white hover:bg-sky-700">
-              <BookOpenText className="h-5 w-5" />
-              <span>Get Started</span>
-            </Button>
-          </Link>
-          <Link
-            href="/gemma-scope"
-            className="flex w-[165px] flex-row items-center justify-center gap-x-2 rounded-md bg-emerald-600 px-0 py-2.5 text-sm font-medium text-white shadow transition-all hover:scale-105"
-          >
-            <Microscope className="h-5 w-5" />
-            <span>Gemma Scope</span>
-          </Link>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -509,6 +695,18 @@ export default function Page() {
           />
         </a>
         <a
+          href={`${NEXT_PUBLIC_URL}/drift-calibrator`}
+          target="_blank"
+          className="flex flex-row items-center justify-center"
+          rel="noreferrer"
+        >
+          <img
+            src="/usedby/mit-media-lab.png"
+            className="h-[40px] opacity-60 grayscale hover:opacity-100 hover:grayscale-0"
+            alt="MIT Media Lab"
+          />
+        </a>
+        <a
           href={`${NEXT_PUBLIC_URL}/llama3.1-8b-eleuther_gp`}
           target="_blank"
           className="flex flex-row items-center justify-center"
@@ -544,9 +742,9 @@ export default function Page() {
       <div className="flex w-full flex-1 flex-col items-center justify-center bg-sky-100 py-12 sm:py-16 sm:pt-14">
         <div className="flex max-w-screen-xl flex-1 flex-col items-center gap-x-5 rounded-xl px-2 sm:px-0">
           <div className="flex flex-col text-center">
-            <div className="text-3xl font-black text-sky-800">Explore</div>
+            <div className="text-3xl font-black text-sky-800">Releases and Models</div>
             <div className="mt-3 text-[15px] font-medium leading-relaxed text-sky-800">
-              Browse over four terabytes of activations, explanations, and metadata. <br className="hidden sm:block" />
+              Browse five+ terabytes of activations, explanations, and metadata. <br className="hidden sm:block" />
               Neuronpedia supports probes,{' '}
               <a href="https://docs.neuronpedia.org/features" className="text-sky-600 underline" target="_blank">
                 latents/features
@@ -572,7 +770,7 @@ export default function Page() {
                   </CustomTooltip>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-row gap-x-3">
+              <CardContent className="flex flex-1 flex-row gap-x-3 px-3">
                 <HomeReleases />
               </CardContent>
             </Card>
@@ -589,12 +787,12 @@ export default function Page() {
                   </CustomTooltip>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-row gap-x-3">
+              <CardContent className="flex flex-1 flex-row gap-x-3 px-3">
                 <HomeModels />
               </CardContent>
             </Card>
 
-            <Card className="flex flex-1 flex-col gap-x-3 bg-white">
+            <Card className="flex flex-1 flex-col gap-x-3 bg-white sm:max-w-[380px]">
               <CardHeader className="pb-3">
                 <CardTitle className="flex flex-row gap-x-2 text-slate-800">
                   <div>Jump To</div>
@@ -608,7 +806,7 @@ export default function Page() {
                   </CustomTooltip>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-1 flex-col items-start justify-start gap-x-3 pl-10">
+              <CardContent className="flex flex-1 flex-col items-start justify-start gap-x-3 px-3 pl-6">
                 <JumpToSAE modelId={DEFAULT_MODELID || ''} layer={DEFAULT_SOURCE || ''} modelOnSeparateRow />
                 <div className="mt-4 flex w-full cursor-pointer flex-col items-start justify-start border-t border-b-slate-100 pt-4 text-sm font-medium text-sky-700 outline-none">
                   <div className="text-[10px] font-medium uppercase text-slate-500">Jump to Feature</div>
@@ -860,7 +1058,7 @@ export default function Page() {
             <div className="text-2xl font-black text-slate-700">Get Involved</div>
             <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 text-base font-medium leading-snug text-amber-100 sm:mt-3 sm:gap-x-3 sm:gap-y-3">
               <a
-                href="https://join.slack.com/t/opensourcemechanistic/shared_invite/zt-3m2fulfeu-0LnVnF8yCrKJYQvWLuCQaQ"
+                href="https://join.slack.com/t/opensourcemechanistic/shared_invite/zt-4fi8qynnl-n2QrsTx3eJZHFHJ3Qzab4A"
                 target="_blank"
                 rel="noreferrer"
                 className=""

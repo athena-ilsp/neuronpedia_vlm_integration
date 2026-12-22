@@ -1,10 +1,15 @@
-/* eslint-disable import/no-cycle */
+'use client';
 
 import FeatureDashboard from '@/app/[modelId]/[layer]/[index]/feature-dashboard';
+import { useGlobalContext } from '@/components/provider/global-provider';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/shadcn/hover-card';
+import type { TraceNode } from '@/lib/api/sparsity-types';
+import { getFeaturePath } from '@/lib/utils/neuron-identifier';
+import { getSourceSetNameFromSource } from '@/lib/utils/source';
 import { NeuronWithPartialRelations } from '@/prisma/generated/zod';
+import * as Select from '@radix-ui/react-select';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { ExternalLinkIcon, HelpCircle } from 'lucide-react';
+import { ChevronDownIcon, ChevronLeft, ChevronRight, ChevronUpIcon, ExternalLinkIcon, HelpCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { LoadingSquare } from '../svg/loading-square';
@@ -12,16 +17,6 @@ import { LoadingSquare } from '../svg/loading-square';
 type ResidChannel = {
   id: string;
   index: number;
-};
-
-type TraceNode = {
-  layer: number;
-  neuron: number;
-  read_weight: number;
-  via_channel: number;
-  write_weight: number;
-  children?: TraceNode[] | null;
-  parents?: TraceNode[] | null;
 };
 
 type ConnectedNeuron = {
@@ -401,12 +396,56 @@ function computeNeuronPositions(
 
 export default function ConnectedNeuronsPane({
   currentNeuron,
+  showSelectors = false,
 }: {
   currentNeuron: NeuronWithPartialRelations | undefined;
+  showSelectors?: boolean;
 }) {
+  const { getSourcesForSourceSet } = useGlobalContext();
   const [hoveredNeuronIndex, setHoveredNeuronIndex] = useState<string | null>(null);
   const [hoveredChannelId, setHoveredChannelId] = useState<string | null>(null);
   const [hoveredFeature, setHoveredFeature] = useState<NeuronWithPartialRelations | undefined>();
+
+  // Active state - the layer/index currently displayed in the panel
+  const [activeLayer, setActiveLayer] = useState<string>(currentNeuron?.layer || '');
+  const [activeIndex, setActiveIndex] = useState<string>(currentNeuron?.index || '');
+
+  // Selector state - the pending selection in the UI (shown in the dropdown/input)
+  const selectedSourceSet = activeLayer ? getSourceSetNameFromSource(activeLayer) : '';
+  const [selectedLayer, setSelectedLayer] = useState<string>(currentNeuron?.layer || '');
+  const [selectedIndex, setSelectedIndex] = useState<string>(currentNeuron?.index || '0');
+
+  // Keep selector + active state in sync when the currentNeuron prop changes
+  useEffect(() => {
+    if (currentNeuron?.layer) {
+      setActiveLayer(currentNeuron.layer);
+      setSelectedLayer(currentNeuron.layer);
+    }
+    if (currentNeuron?.index) {
+      setActiveIndex(currentNeuron.index);
+      setSelectedIndex(currentNeuron.index);
+    }
+  }, [currentNeuron?.layer, currentNeuron?.index]);
+
+  const goToSelected = () => {
+    if (!currentNeuron?.modelId || !selectedLayer) return;
+    if (selectedIndex === undefined || selectedIndex.trim().length === 0 || !/^\+?\d+$/.test(selectedIndex)) {
+      return;
+    }
+    setActiveLayer(selectedLayer);
+    setActiveIndex(selectedIndex);
+  };
+
+  const shiftActiveIndex = (delta: number) => {
+    if (!currentNeuron?.modelId || !activeLayer) return;
+    const currentIdx = parseInt(activeIndex, 10);
+    if (Number.isNaN(currentIdx)) return;
+    const newIdx = currentIdx + delta;
+    if (newIdx < 0) return;
+    const newIdxStr = newIdx.toString();
+    setActiveIndex(newIdxStr);
+    setSelectedIndex(newIdxStr);
+  };
 
   // State for API data
   const [sparsityData, setSparsityData] = useState<SparsityData | null>(null);
@@ -416,16 +455,16 @@ export default function ConnectedNeuronsPane({
 
   // const { setFeatureModalFeature, setFeatureModalOpen, getSource } = useGlobalContext();
 
-  // Fetch connected neurons data from API when currentNeuron changes
+  // Fetch connected neurons data from API when active layer/index changes
   useEffect(() => {
     const fetchConnectedNeurons = async () => {
-      if (!currentNeuron?.modelId || !currentNeuron?.layer || !currentNeuron?.index) {
+      if (!currentNeuron?.modelId || !activeLayer || !activeIndex) {
         setSparsityData(null);
         return;
       }
 
       // Extract numeric layer from layer string (e.g., "2-mlp" -> 2)
-      const layerMatch = currentNeuron.layer.match(/^(\d+)/);
+      const layerMatch = activeLayer.match(/^(\d+)/);
       if (!layerMatch) {
         setError('Invalid layer format');
         return;
@@ -437,7 +476,7 @@ export default function ConnectedNeuronsPane({
 
       try {
         const response = await fetch(
-          `/api/sparsity/connected-neurons?modelId=${encodeURIComponent(currentNeuron.modelId)}&layer=${layerNum}&index=${encodeURIComponent(currentNeuron.index)}`,
+          `/api/sparsity/connected-neurons?modelId=${encodeURIComponent(currentNeuron.modelId)}&layer=${layerNum}&index=${encodeURIComponent(activeIndex)}`,
         );
 
         if (!response.ok) {
@@ -465,7 +504,7 @@ export default function ConnectedNeuronsPane({
     };
 
     fetchConnectedNeurons();
-  }, [currentNeuron?.modelId, currentNeuron?.layer, currentNeuron?.index]);
+  }, [currentNeuron?.modelId, activeLayer, activeIndex]);
 
   // Derive channels and connected neurons from trace data (only if we have data)
   const resChannels = sparsityData ? extractChannels(sparsityData.trace_forward, sparsityData.trace_backward) : [];
@@ -538,10 +577,11 @@ export default function ConnectedNeuronsPane({
   };
 
   // Layout constants - channels are centered, neurons positioned relative to channels
-  const gapBetweenNeuronsAndChannels = 60;
+  const gapBetweenNeuronsAndChannels = 30;
   // Visual channel width (from leftmost to rightmost channel line edge)
-  // Each channel is 5px wide, spaced 36px apart
-  const visualChannelWidth = (resChannels.length - 1) * 36 + 5;
+  // Each channel is 5px wide, spaced channelSpacing apart
+  const channelSpacing = 20;
+  const visualChannelWidth = (resChannels.length - 1) * channelSpacing + 5;
   const horizontalSpacing = 30;
 
   // Calculate neuron extents to determine inner container width
@@ -622,12 +662,10 @@ export default function ConnectedNeuronsPane({
   return (
     // TODO: hide if not relevant model
     <div
-      className={`mb-2 hidden flex-col gap-x-2 overflow-hidden rounded-lg border bg-white px-3 pb-4 pt-2 text-xs shadow transition-all sm:mb-3 ${
-        true ? 'sm:flex' : 'sm:hidden'
-      }`}
+      className={`mb-2 flex w-full flex-col gap-x-2 overflow-hidden rounded-lg border bg-white px-3 pb-4 pt-2 text-xs shadow transition-all sm:mb-3`}
     >
       <div className="mb-1.5 flex w-full flex-row items-center justify-center gap-x-1 text-[10px] font-normal uppercase text-slate-400">
-        Explorer
+        Circuit Sparsity
         <Tooltip.Provider delayDuration={0} skipDelayDuration={0}>
           <Tooltip.Root>
             <Tooltip.Trigger asChild>
@@ -641,19 +679,127 @@ export default function ConnectedNeuronsPane({
                 sideOffset={5}
                 side="right"
               >
-                Explores the neural network connections between neurons and channels. Hover over the vertical lines for
-                details on residual stream channels, or hover over the neurons for details on the neurons.
+                This model is a weight-sparse transformer. Hover over the vertical lines for details on residual stream
+                channels, or hover over the neurons (circles) for a preview of its dashboard. You can also click the
+                lines or circles to navigate to their dashboards.
                 <Tooltip.Arrow className="fill-slate-500" />
               </Tooltip.Content>
             </Tooltip.Portal>
           </Tooltip.Root>
         </Tooltip.Provider>
       </div>
+      {showSelectors && currentNeuron?.modelId && selectedSourceSet && (
+        <div className="mb-4 flex w-full flex-row items-center justify-center gap-x-1.5">
+          <div className="flex flex-row divide-x divide-slate-300 overflow-hidden rounded bg-slate-200">
+            <button
+              type="button"
+              onClick={() => shiftActiveIndex(-1)}
+              disabled={parseInt(activeIndex, 10) <= 0 || Number.isNaN(parseInt(activeIndex, 10))}
+              className={`group flex h-10 min-h-[40px] select-none flex-col items-center justify-center px-1.5 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white ${
+                parseInt(activeIndex, 10) > 0 ? '' : 'pointer-events-none opacity-50'
+              }`}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <div className="mt-0.5 text-center text-[8px] font-medium uppercase leading-none text-slate-400 group-hover:text-white">
+                Prev
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => shiftActiveIndex(1)}
+              className="group flex h-10 min-h-[40px] select-none flex-col items-center justify-center px-1.5 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white"
+            >
+              <ChevronRight className="h-4 w-4" />
+              <div className="mt-0.5 text-center text-[8px] font-medium uppercase leading-none text-slate-400 group-hover:text-white">
+                Next
+              </div>
+            </button>
+          </div>
+          <Select.Root value={selectedLayer} onValueChange={(newVal) => setSelectedLayer(newVal)}>
+            <Select.Trigger className="flex h-10 max-h-[40px] min-h-[40px] flex-row items-center justify-center gap-x-1 whitespace-pre rounded border border-slate-300 bg-white px-2 font-mono text-xs font-medium text-sky-700 hover:bg-slate-50 focus:outline-none sm:pl-5 sm:pr-2">
+              <div className="flex flex-col">
+                <Select.Value />
+                <div className="mt-0.5 text-center text-[8px] font-medium leading-none text-slate-400">SOURCE</div>
+              </div>
+              <Select.Icon>
+                <ChevronDownIcon className="-mr-1 ml-0 w-4 leading-none" />
+              </Select.Icon>
+            </Select.Trigger>
+            <Select.Portal>
+              <Select.Content
+                position="item-aligned"
+                align="center"
+                sideOffset={2}
+                className="z-30 cursor-pointer overflow-hidden rounded-md border border-slate-300 bg-white text-xs font-medium text-sky-700 shadow"
+              >
+                <Select.ScrollUpButton className="flex justify-center border-b text-slate-600">
+                  <ChevronUpIcon />
+                </Select.ScrollUpButton>
+                <Select.Viewport className="text-center">
+                  {getSourcesForSourceSet(currentNeuron.modelId, selectedSourceSet, true, false, false).map((l) => (
+                    <Select.Item
+                      key={l}
+                      value={l}
+                      className={`overflow-hidden border-b px-3 py-2 font-mono ${
+                        selectedLayer === l ? 'bg-sky-100 text-sky-700' : 'text-slate-600'
+                      } text-xs hover:bg-slate-100 focus:outline-none`}
+                    >
+                      <Select.ItemText>
+                        <span className="uppercase">{l}</span>
+                      </Select.ItemText>
+                    </Select.Item>
+                  ))}
+                </Select.Viewport>
+                <Select.ScrollDownButton className="flex justify-center border-t text-slate-600">
+                  <ChevronDownIcon />
+                </Select.ScrollDownButton>
+              </Select.Content>
+            </Select.Portal>
+          </Select.Root>
+          <div className="flex h-10 max-h-[40px] min-h-[40px] flex-col items-center justify-center rounded border border-slate-300 bg-white px-0.5 py-0 text-center font-mono text-xs font-medium text-sky-700 placeholder-slate-400 focus-within:border-sky-700 sm:w-[60px] sm:px-1">
+            <input
+              type="text"
+              value={selectedIndex}
+              onChange={(e) => {
+                const newValue = parseInt(e.target.value, 10);
+                if (!Number.isNaN(newValue)) {
+                  setSelectedIndex(newValue.toString());
+                } else {
+                  setSelectedIndex('');
+                }
+              }}
+              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  goToSelected();
+                }
+              }}
+              placeholder="0"
+              className="w-[50px] border-none bg-transparent px-0 py-0 text-center text-[11px] leading-none text-sky-700 placeholder-slate-400 focus:border-none focus:ring-0 sm:w-[60px] sm:text-xs"
+            />
+            <div className="mt-0.5 text-center font-mono text-[8px] font-medium leading-none text-slate-400">INDEX</div>
+          </div>
+          <button
+            type="button"
+            onClick={goToSelected}
+            className="flex h-10 max-h-[40px] min-h-[40px] select-none items-center justify-center rounded bg-slate-200 px-3 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white"
+          >
+            Go
+          </button>
+        </div>
+      )}
       {error && <div className="mb-2 rounded bg-red-50 px-2 py-1 text-[10px] text-red-600">Error: {error}</div>}
       <div
         className="relative mb-3 mt-0 flex-col"
         style={{
-          minHeight: `${Math.max(320, layerLabelPositions.length > 0 ? layerLabelPositions[layerLabelPositions.length - 1].maxY + 30 : 320)}px`,
+          minHeight: `${
+            isLoading || !sparsityData
+              ? 320
+              : Math.max(
+                  320,
+                  layerLabelPositions.length > 0 ? layerLabelPositions[layerLabelPositions.length - 1].maxY + 30 : 320,
+                )
+          }px`,
         }}
       >
         {/* Loading state - centered */}
@@ -668,8 +814,8 @@ export default function ConnectedNeuronsPane({
             No connected neurons data available
           </div>
         )}
-        {/* Content - only render when we have data */}
-        {sparsityData && (
+        {/* Content - only render when we have data and not loading */}
+        {sparsityData && !isLoading && (
           <>
             {/* <div>{debugData}</div> */}
 
@@ -702,7 +848,7 @@ export default function ConnectedNeuronsPane({
                 className="absolute text-[10px] font-medium text-slate-400"
                 style={{
                   // Center over the actual channel lines: from first channel to last channel + channel width
-                  left: `${channelStartX + ((resChannels.length - 1) * 36 + 5) / 2}px`,
+                  left: `${channelStartX + ((resChannels.length - 1) * channelSpacing + 5) / 2}px`,
                   top: `${channelsStartY - 34}px`,
                   transform: 'translateX(-50%)',
                   whiteSpace: 'nowrap',
@@ -731,7 +877,7 @@ export default function ConnectedNeuronsPane({
                     <div key={`lines-${neuron.index}`}>
                       {neuron.resChannels.map((channel) => {
                         const channelIndex = resChannels.findIndex((c) => c.id === channel.id);
-                        const channelLeft = channelStartX + channelIndex * 36;
+                        const channelLeft = channelStartX + channelIndex * channelSpacing;
                         const neuronLeft = position.left;
                         const neuronTop = position.top;
 
@@ -923,10 +1069,14 @@ export default function ConnectedNeuronsPane({
                     : channelHeight;
 
                 return (
-                  <div key={channel.id} className="absolute" style={{ left: `${channelStartX + arrayIndex * 36}px` }}>
+                  <div
+                    key={channel.id}
+                    className="absolute"
+                    style={{ left: `${channelStartX + arrayIndex * channelSpacing}px` }}
+                  >
                     {/* Channel number label */}
                     <div
-                      className="absolute text-[9px] font-bold transition-colors"
+                      className="absolute text-[8px] font-medium transition-colors"
                       style={{
                         top: `${channelsStartY - 16}px`,
                         left: '50%',
@@ -989,35 +1139,43 @@ export default function ConnectedNeuronsPane({
                                 onMouseLeave={() => setHoveredChannelId(null)}
                               >
                                 {/* Segments above current neuron */}
-                                {aboveSegments.map((segment, idx) => (
-                                  <div
-                                    key={`above-${segment.layer}`}
-                                    className="absolute w-[5px]"
-                                    style={{
-                                      top: `${segment.top - triggerTop}px`,
-                                      height: `${segment.height}px`,
-                                      background:
-                                        idx === 0
-                                          ? `linear-gradient(to bottom, transparent 0%, ${fillColor} 20%, ${fillColor} 100%)`
-                                          : fillColor,
-                                      transition: 'background 0.3s ease',
-                                      borderRadius: idx === 0 ? '2px 2px 0 0' : '0',
-                                    }}
-                                  />
-                                ))}
+                                {aboveSegments.map((segment, idx) => {
+                                  const isOutputOnly = isOutputChannel && !isInputChannel;
+                                  const aboveFillColor = isOutputOnly ? defaultColor : fillColor;
+                                  return (
+                                    <div
+                                      key={`above-${segment.layer}`}
+                                      className="absolute w-[5px]"
+                                      style={{
+                                        top: `${segment.top - triggerTop}px`,
+                                        height: `${segment.height}px`,
+                                        background:
+                                          idx === 0
+                                            ? `linear-gradient(to bottom, transparent 0%, ${aboveFillColor} 20%, ${aboveFillColor} 100%)`
+                                            : aboveFillColor,
+                                        transition: 'background 0.3s ease',
+                                        borderRadius: idx === 0 ? '2px 2px 0 0' : '0',
+                                      }}
+                                    />
+                                  );
+                                })}
                                 {/* Segments below current neuron */}
-                                {belowSegments.map((segment) => (
-                                  <div
-                                    key={`below-${segment.layer}`}
-                                    className="absolute w-[5px]"
-                                    style={{
-                                      top: `${segment.top - triggerTop}px`,
-                                      height: `${segment.height}px`,
-                                      background: fillColor,
-                                      transition: 'background 0.3s ease',
-                                    }}
-                                  />
-                                ))}
+                                {belowSegments.map((segment) => {
+                                  const isInputOnly = isInputChannel && !isOutputChannel;
+                                  const belowFillColor = isInputOnly ? defaultColor : fillColor;
+                                  return (
+                                    <div
+                                      key={`below-${segment.layer}`}
+                                      className="absolute w-[5px]"
+                                      style={{
+                                        top: `${segment.top - triggerTop}px`,
+                                        height: `${segment.height}px`,
+                                        background: belowFillColor,
+                                        transition: 'background 0.3s ease',
+                                      }}
+                                    />
+                                  );
+                                })}
                               </div>
                             </Tooltip.Trigger>
                             <Tooltip.Portal>
@@ -1042,7 +1200,7 @@ export default function ConnectedNeuronsPane({
                                       <div key={`writer-${n.neuron}`} className="mb-1 ml-2">
                                         <div className="text-[10px] font-medium">
                                           <Link
-                                            href={`/${currentNeuron?.modelId}/${n.layer}-mlp/${n.neuron}`}
+                                            href={getFeaturePath(currentNeuron?.modelId, `${n.layer}-mlp`, n.neuron)}
                                             className="font-mono text-sky-700 hover:underline"
                                           >
                                             {n.layer}-MLP @ {n.neuron}
@@ -1097,7 +1255,7 @@ export default function ConnectedNeuronsPane({
                                       <div key={`reader-${n.neuron}`} className="mb-1 ml-2">
                                         <div className="text-[10px] font-medium">
                                           <Link
-                                            href={`/${currentNeuron?.modelId}/${n.layer}-mlp/${n.neuron}`}
+                                            href={getFeaturePath(currentNeuron?.modelId, `${n.layer}-mlp`, n.neuron)}
                                             className="font-mono text-sky-700 hover:underline"
                                           >
                                             {n.layer}-MLP @ {n.neuron}
@@ -1150,7 +1308,11 @@ export default function ConnectedNeuronsPane({
                                           {/* Layer {layerData.layer.split('-')[0]}
                                           {' - '} */}
                                           <Link
-                                            href={`/${currentNeuron?.modelId}/${layerData.layer}/${channel.index}`}
+                                            href={getFeaturePath(
+                                              currentNeuron?.modelId,
+                                              layerData.layer,
+                                              channel.index,
+                                            )}
                                             className="font-mono text-sky-700 hover:underline"
                                           >
                                             {layerData.layer} @ {channel.index}
@@ -1211,10 +1373,12 @@ export default function ConnectedNeuronsPane({
                       const fullColor = '#0369a1';
                       const defaultColorSolid = '#b3d2e3';
 
+                      const isInputOnly = isInputChan && !isOutputChan;
                       const isFullHighlight =
                         isConnectedToHoveredNeuron ||
                         isChannelHovered ||
                         (nothingHovered && (isInputChan || isOutputChan));
+                      const bottomHighlight = isInputOnly ? false : isFullHighlight;
 
                       const fadeHeight = 16;
 
@@ -1226,7 +1390,7 @@ export default function ConnectedNeuronsPane({
                             left: '0px',
                             width: '5px',
                             height: `${fadeHeight}px`,
-                            background: isFullHighlight
+                            background: bottomHighlight
                               ? `linear-gradient(to bottom, ${fullColor} 0%, ${fullColor} 20%, #ffffff 100%)`
                               : `linear-gradient(to bottom, ${defaultColorSolid} 0%, ${defaultColorSolid} 20%, #ffffff 100%)`,
                             transition: 'background 0.3s ease',
@@ -1260,8 +1424,8 @@ export default function ConnectedNeuronsPane({
                 const uniqueOutputChannels = [...new Set(outputChannelIndices)];
 
                 // Rectangle dimensions - span the visual width of channel lines plus extra margin
-                // Channel lines are 5px wide, spaced 36px apart
-                // Visual span: from first line start to last line end = (n-1)*36 + 5
+                // Channel lines are 5px wide, spaced channelSpacing apart
+                // Visual span: from first line start to last line end = (n-1)*channelSpacing + 5
                 // Add extra width on each side (as if edge channels are wider)
                 const edgeChannelExtraWidth = 20;
                 const rectPadding = 30;
@@ -1289,7 +1453,7 @@ export default function ConnectedNeuronsPane({
                   <>
                     {/* Arrows/fades above rectangle for each channel */}
                     {resChannels.map((channel, idx) => {
-                      const channelX = channelStartX + idx * 36 + 2; // Center of 5px line
+                      const channelX = channelStartX + idx * channelSpacing + 2; // Center of 5px line
                       const isInputChannel = uniqueInputChannels.includes(channel.index);
 
                       // Check if nothing is hovered
@@ -1362,14 +1526,17 @@ export default function ConnectedNeuronsPane({
                       // Draw fade to white for non-input channels (covers the channel line)
                       // For default state, use solid color equivalent of rgba(3, 105, 161, 0.3) on white for smooth gradient
                       const defaultColorSolid = '#b3d2e3';
-                      const fadeBackground = isFullHighlight
-                        ? `linear-gradient(to bottom, ${fullColor} 0%, #ffffff 90%)`
-                        : `linear-gradient(to bottom, ${defaultColorSolid} 0%, #ffffff 90%)`;
+                      const isOutputOnly = isOutputChannel && !isInputChannel;
+                      const fadeBackground = isOutputOnly
+                        ? `linear-gradient(to bottom, ${defaultColorSolid} 0%, #ffffff 90%)`
+                        : isFullHighlight
+                          ? `linear-gradient(to bottom, ${fullColor} 0%, #ffffff 90%)`
+                          : `linear-gradient(to bottom, ${defaultColorSolid} 0%, #ffffff 90%)`;
 
                       return (
                         <div
                           key={`fade-${channel.id}`}
-                          className="absolute cursor-pointer"
+                          className={`absolute ${isOutputOnly ? '' : 'cursor-pointer'}`}
                           style={{
                             left: `${channelX - 2}px`,
                             top: `${rectTop - arrowAreaHeight}px`,
@@ -1378,8 +1545,8 @@ export default function ConnectedNeuronsPane({
                             background: fadeBackground,
                             transition: 'background 0.3s ease',
                           }}
-                          onMouseEnter={() => setHoveredChannelId(channel.id)}
-                          onMouseLeave={() => setHoveredChannelId(null)}
+                          onMouseEnter={isOutputOnly ? undefined : () => setHoveredChannelId(channel.id)}
+                          onMouseLeave={isOutputOnly ? undefined : () => setHoveredChannelId(null)}
                         />
                       );
                     })}
@@ -1396,7 +1563,7 @@ export default function ConnectedNeuronsPane({
                     >
                       {/* Header text: Current [layer]@[index] - full width for background */}
                       <div className="mb-1 flex w-full items-center justify-center bg-sky-700 py-2 pt-2 text-center font-mono text-[10px] font-bold uppercase leading-none text-white">
-                        {currentNeuron?.layer} - Index {currentNeuronData.index}
+                        {activeLayer} - Index {currentNeuronData.index}
                       </div>
 
                       <div className="flex flex-col gap-x-2 text-[10px] font-bold">
@@ -1417,7 +1584,7 @@ export default function ConnectedNeuronsPane({
 
                     {/* Arrows/fades below rectangle for each channel */}
                     {resChannels.map((channel, idx) => {
-                      const channelX = channelStartX + idx * 36 + 2.5; // Center of 5px line
+                      const channelX = channelStartX + idx * channelSpacing + 2.5; // Center of 5px line
                       const isOutputChannel = uniqueOutputChannels.includes(channel.index);
 
                       // Check if nothing is hovered
@@ -1482,15 +1649,18 @@ export default function ConnectedNeuronsPane({
                         return null;
                       }
 
-                      // Draw fade from white for non-output channels
-                      const fadeBackground = isFullHighlight
-                        ? `linear-gradient(to bottom, #ffffff 15%, ${fullColor} 100%)`
-                        : `linear-gradient(to bottom, #ffffff 15%, ${defaultColorSolid} 100%)`;
+                      // Input-only channels: always show low opacity below MLP, no hover changes
+                      const isInputOnly = isInputChannel && !isOutputChannel;
+                      const fadeBackground = isInputOnly
+                        ? `linear-gradient(to bottom, #ffffff 15%, ${defaultColorSolid} 100%)`
+                        : isFullHighlight
+                          ? `linear-gradient(to bottom, #ffffff 15%, ${fullColor} 100%)`
+                          : `linear-gradient(to bottom, #ffffff 15%, ${defaultColorSolid} 100%)`;
 
                       return (
                         <div
                           key={`fade-below-${channel.id}`}
-                          className="absolute cursor-pointer"
+                          className={`absolute ${isInputOnly ? '' : 'cursor-pointer'}`}
                           style={{
                             left: `${channelX - 2.5}px`,
                             top: `${belowRectTop}px`,
@@ -1499,8 +1669,8 @@ export default function ConnectedNeuronsPane({
                             background: fadeBackground,
                             transition: 'background 0.3s ease',
                           }}
-                          onMouseEnter={() => setHoveredChannelId(channel.id)}
-                          onMouseLeave={() => setHoveredChannelId(null)}
+                          onMouseEnter={isInputOnly ? undefined : () => setHoveredChannelId(channel.id)}
+                          onMouseLeave={isInputOnly ? undefined : () => setHoveredChannelId(null)}
                         />
                       );
                     })}
@@ -1582,7 +1752,7 @@ export default function ConnectedNeuronsPane({
                       <HoverCard openDelay={300} closeDelay={400}>
                         <HoverCardTrigger asChild>
                           <Link
-                            href={`/${currentNeuron?.modelId}/${neuron.layer}-mlp/${neuron.index}`}
+                            href={getFeaturePath(currentNeuron?.modelId, `${neuron.layer}-mlp`, neuron.index)}
                             aria-label={`Go to neuron ${neuron.layer}-MLP @ ${neuron.index}`}
                             className={`absolute block h-3 w-3 rounded-full border transition-colors ${bgColor} ${borderColor}`}
                             style={{
@@ -1625,7 +1795,7 @@ export default function ConnectedNeuronsPane({
                           {/* Original tooltip content */}
                           <div className="px-3 py-3 text-xs text-slate-600">
                             <Link
-                              href={`/${currentNeuron?.modelId}/${neuron.layer}-mlp/${neuron.index}`}
+                              href={getFeaturePath(currentNeuron?.modelId, `${neuron.layer}-mlp`, neuron.index)}
                               className="flex flex-row items-center gap-x-1 font-mono text-xs font-bold uppercase text-sky-700 hover:underline"
                             >
                               {neuron.layer}-MLP @ {neuron.index} <ExternalLinkIcon className="h-3 w-3" />
@@ -1673,7 +1843,7 @@ export default function ConnectedNeuronsPane({
                             {neuron.resChannels.map((channel) => (
                               <div key={channel.id} className="mb-1 font-mono text-[10px] font-medium">
                                 <Link
-                                  href={`/${currentNeuron?.modelId}/${neuron.layer}-resid/${channel.index}`}
+                                  href={getFeaturePath(currentNeuron?.modelId, `${neuron.layer}-resid`, channel.index)}
                                   className="ml-2 uppercase text-sky-700 hover:underline"
                                 >
                                   {neuron.layer}-resid @ {channel.index}

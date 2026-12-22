@@ -1,13 +1,122 @@
 'use client';
 
 import { DEFAULT_MODELID, DEFAULT_SOURCESET } from '@/lib/env';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useRouter } from 'next-nprogress-bar';
+import { FeatureHrefBuilder } from '@/lib/utils/feature-compare';
+import { getFeaturePath } from '@/lib/utils/neuron-identifier';
+import { getDefaultSourceForModel, getDefaultSourceSetForModel, isNeuronLayerSource } from '@/lib/utils/source';
+import { useRouter } from '@bprogress/next';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { ChevronDownIcon, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useGlobalContext } from '../provider/global-provider';
 import ModelSelector from './model-selector';
 import SourceSelector from './source-selector';
+
+// Styled dropdown for picking an attention head index. Navigates to the head page on select.
+function HeadIndexDropdown({
+  modelId,
+  headLayer,
+  numHeadIndexes,
+  selectedIndex,
+  openInNewTab,
+  keepHeadFinderOpen = false,
+}: {
+  modelId: string;
+  headLayer: number;
+  numHeadIndexes: number;
+  selectedIndex?: string;
+  openInNewTab?: boolean;
+  keepHeadFinderOpen?: boolean;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="flex h-10 max-h-[40px] min-h-[40px] flex-row items-center justify-center gap-x-1 rounded border border-slate-300 bg-white px-3 py-0 pr-1 text-center font-mono text-xs font-medium text-sky-700 hover:bg-slate-50 focus:outline-none"
+        >
+          <div className="flex flex-1 flex-col items-center justify-center">
+            <div className="flex flex-row items-center justify-center gap-x-0.5 text-[11px] leading-none text-sky-700 sm:text-xs">
+              {selectedIndex && selectedIndex.length > 0 ? (
+                `HEAD ${selectedIndex}`
+              ) : (
+                <div className="font-sans text-[11px] leading-[1.2] text-slate-400">
+                  Choose
+                  <br />
+                  Head
+                </div>
+              )}
+            </div>
+            {/* <div className="mt-0.5 text-center font-mono text-[8px] font-medium leading-none text-slate-400">HEAD</div> */}
+          </div>
+          <ChevronDownIcon className="w-4" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          sideOffset={3}
+          className="forceShowScrollBar z-50 max-h-[340px] min-w-[72px] cursor-pointer overflow-y-scroll rounded bg-white text-xs font-medium text-sky-700 shadow-[0px_10px_38px_-10px_rgba(22,_23,_24,_0.35),_0px_10px_20px_-15px_rgba(22,_23,_24,_0.2)] sm:max-h-[500px]"
+        >
+          <DropdownMenu.Label className="sticky top-0 cursor-default border-b border-slate-100 bg-white py-1.5 text-center text-[10px] uppercase text-slate-400">
+            Head
+          </DropdownMenu.Label>
+          {Array.from({ length: numHeadIndexes }, (_, i) => i).map((idx) => (
+            <DropdownMenu.Item
+              key={idx}
+              onSelect={() => {
+                const url = `/${modelId}/head/${headLayer}/${idx}${keepHeadFinderOpen ? '?headFinder=true' : ''}`;
+                if (openInNewTab) {
+                  window.open(url, '_blank');
+                } else {
+                  router.push(url);
+                }
+              }}
+              className={`${
+                String(idx) === selectedIndex ? 'bg-sky-200 text-sky-700' : 'bg-white text-sky-700/70 hover:bg-sky-100'
+              } flex w-full cursor-pointer items-center justify-center px-5 py-2 font-mono text-[12px] font-bold focus:outline-none`}
+            >
+              {idx}
+            </DropdownMenu.Item>
+          ))}
+          <DropdownMenu.Arrow className="fill-white" />
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+// A short link under a selector box. A real link, so ctrl-click opens a new tab.
+function StepLink({
+  href,
+  disabled,
+  title,
+  children,
+  heightClassName = 'h-3 max-h-3 min-h-3',
+}: {
+  href: string;
+  disabled: boolean;
+  title: string;
+  children: React.ReactNode;
+  heightClassName?: string;
+}) {
+  return (
+    <Link
+      href={href}
+      title={title}
+      aria-label={title}
+      aria-disabled={disabled}
+      tabIndex={disabled ? -1 : undefined}
+      className={`flex ${heightClassName} flex-1 select-none flex-row items-center justify-center gap-x-0.5 whitespace-pre rounded-sm bg-slate-200 font-mono text-[8px] font-medium uppercase leading-none text-slate-500 hover:bg-sky-700 hover:text-white ${
+        disabled ? 'pointer-events-none opacity-40' : ''
+      }`}
+    >
+      {children}
+    </Link>
+  );
+}
 
 export default function FeatureSelector({
   defaultModelId,
@@ -25,6 +134,20 @@ export default function FeatureSelector({
   autoFocus = true,
   callback,
   exclusiveCallback = false,
+  includeHeads = false,
+  numHeadLayers = 0,
+  headLayers,
+  numHeadIndexes = 0,
+  defaultHeadLayer,
+  showHeadFinderToggle = false,
+  headFinderActive = false,
+  onHeadFinderToggle,
+  onModelChange,
+  onExitHeadMode,
+  includeSteerableNeurons = false,
+  getHref,
+  trailing,
+  nextPrevBelowIndex = false,
 }: {
   defaultModelId?: string;
   defaultSourceSet?: string;
@@ -41,15 +164,60 @@ export default function FeatureSelector({
   autoFocus?: boolean;
   callback?: (feature: { modelId: string; layer: string; index: string }) => void;
   exclusiveCallback?: boolean;
+  // When true, the source dropdown gains an "Attention Heads" entry and the index field
+  // becomes a head-index dropdown that navigates to /[modelId]/head/[layer]/[index].
+  includeHeads?: boolean;
+  numHeadLayers?: number;
+  // Explicit list of layers that have head data. Used for hybrid models (e.g.
+  // Qwen3-Next / Qwen3.5+) where attention layers are non-contiguous. When
+  // omitted, the selector falls back to a contiguous 0..numHeadLayers-1 range.
+  headLayers?: number[];
+  numHeadIndexes?: number;
+  defaultHeadLayer?: number;
+  // Shows a "Head Finder" toggle button (only in head mode) to reveal an external head finder UI.
+  showHeadFinderToggle?: boolean;
+  headFinderActive?: boolean;
+  onHeadFinderToggle?: () => void;
+  // Notified whenever the selected model changes, so callers can reload model-scoped data.
+  onModelChange?: (modelId: string) => void;
+  // Notified when the selector leaves attention-head mode (a non-head release/source is picked).
+  onExitHeadMode?: () => void;
+  // With filterToInferenceEnabled, also offer neuron layers that can be steered
+  includeSteerableNeurons?: boolean;
+  // Builds the link for a feature, in place of its plain dashboard path. Does not apply to heads.
+  getHref?: FeatureHrefBuilder;
+  // Shown after the Go button.
+  trailing?: React.ReactNode;
+  // With showNextPrev, show Prev/Next as small links under the index box, not as buttons on the left.
+  nextPrevBelowIndex?: boolean;
 }) {
-  const { getSourceSetsForModelId, getFirstSourceForSourceSet, globalModels, getDefaultModel } = useGlobalContext();
+  const { getFirstSourceForSourceSet, globalModels, getDefaultModel } = useGlobalContext();
   const [modelId, setModelId] = useState(defaultModelId || getDefaultModel()?.id || DEFAULT_MODELID);
   const [sourceSet, setSourceSet] = useState(defaultSourceSet || DEFAULT_SOURCESET);
   const [source, setSource] = useState(defaultSource);
   const [index, setIndex] = useState<string | undefined>(defaultIndex);
+  // When defined, the selector is in "attention head" mode and `index` refers to a head index.
+  const [headLayer, setHeadLayer] = useState<number | undefined>(defaultHeadLayer);
+  const [hasNoSources, setHasNoSources] = useState(false);
   const router = useRouter();
+  const featureHref = getHref ?? getFeaturePath;
 
   const indexInputRef = useRef<HTMLInputElement>(null);
+
+  // On a neuron page, layer step links sit under the layer box, for the page's own neuron.
+  const pageModelId = defaultModelId || modelId;
+  const pageModel = globalModels[pageModelId];
+  const pageIndex = parseInt(defaultIndex, 10);
+  const pageLayer =
+    showNextPrev && headLayer === undefined && defaultSource && isNeuronLayerSource(defaultSource) && pageIndex >= 0
+      ? parseInt(defaultSource, 10)
+      : undefined;
+  const isNeuronPage = pageLayer !== undefined;
+  const hasPrevLayer = isNeuronPage && pageLayer > 0;
+  const hasNextLayer = isNeuronPage && (!pageModel?.layers || pageLayer + 1 < pageModel.layers);
+  // neuronsPerLayer counts MLP neurons, so it only bounds neuron pages
+  const hasNextIndex = !pageModel?.neuronsPerLayer || pageIndex + 1 < pageModel.neuronsPerLayer;
+  const indexStepLinks = showNextPrev && nextPrevBelowIndex;
 
   useEffect(() => {
     if (globalModels && !defaultSource) {
@@ -59,13 +227,32 @@ export default function FeatureSelector({
 
   const modelIdChanged = (newModelId: string) => {
     setModelId(newModelId);
-    const newSourceSet = getSourceSetsForModelId(newModelId, filterToPublic)?.[0]?.name;
+    // When already in attention-head mode (the head page), stay in head mode for the new model at
+    // layer 0 with no head selected — instead of dropping into the new model's first SAE release.
+    if (includeHeads && headLayer !== undefined) {
+      setHeadLayer(0);
+      setIndex(undefined);
+      onModelChange?.(newModelId);
+      return;
+    }
+    setHeadLayer(undefined);
+    onModelChange?.(newModelId);
+    const newSourceSet = getDefaultSourceSetForModel(globalModels[newModelId], filterToPublic)?.name || '';
     setSourceSet(newSourceSet);
-    setSource(getFirstSourceForSourceSet(newModelId, newSourceSet));
+    setSource(getDefaultSourceForModel(globalModels[newModelId], filterToPublic)?.id);
   };
 
   const layerChanged = (newLayer: string) => {
+    setHeadLayer(undefined);
     setSource(newLayer);
+    // Selecting a regular (non-head) source/SAE leaves attention-head mode.
+    onExitHeadMode?.();
+  };
+
+  const headLayerChanged = (newHeadLayer: number) => {
+    setHeadLayer(newHeadLayer);
+    // Switching layers clears the head selection so the user explicitly picks a head for it.
+    setIndex(undefined);
   };
 
   useEffect(() => {
@@ -79,6 +266,23 @@ export default function FeatureSelector({
     }
   }, [source]);
 
+  // Stay in sync when the controlling head selection changes from the parent (e.g. the head page
+  // updates the selected head client-side without remounting this component), so the selector
+  // reflects the current head. Ignore an undefined value: the parent clears its selection on a
+  // model switch (so it can clear stale metrics), but we keep the selector in head mode at the
+  // layer set by `modelIdChanged`.
+  useEffect(() => {
+    if (defaultHeadLayer !== undefined) {
+      setHeadLayer(defaultHeadLayer);
+    }
+  }, [defaultHeadLayer]);
+
+  useEffect(() => {
+    if (defaultIndex !== undefined) {
+      setIndex(defaultIndex);
+    }
+  }, [defaultIndex]);
+
   return (
     <div className="flex flex-col items-start justify-start">
       {showModel && modelOnSeparateRow && (
@@ -87,13 +291,13 @@ export default function FeatureSelector({
         </div>
       )}
       <div className="flex items-start justify-center gap-x-1 sm:gap-x-2">
-        {showNextPrev && (
+        {showNextPrev && !nextPrevBelowIndex && (
           <div className="flex flex-row divide-x divide-slate-300 overflow-hidden rounded bg-slate-200">
             <Link
               className={`group hidden h-10 min-h-[40px] select-none flex-col items-center justify-center px-1.5 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white sm:flex ${
                 parseInt(defaultIndex, 10) > 0 ? '' : 'pointer-events-none opacity-50'
               }`}
-              href={`/${modelId}/${source}/${parseInt(defaultIndex, 10) - 1}`}
+              href={featureHref(modelId, source, parseInt(defaultIndex, 10) - 1)}
             >
               <ChevronLeft className="h-4 w-4" />
               <div className="mt-0.5 text-center text-[8px] font-medium uppercase leading-none text-slate-400 group-hover:text-white">
@@ -103,9 +307,9 @@ export default function FeatureSelector({
 
             <Link
               className={`group hidden h-10 min-h-[40px] select-none flex-col items-center justify-center px-1.5 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white sm:flex ${
-                parseInt(defaultIndex, 10) > 0 ? '' : ''
+                isNeuronPage && !hasNextIndex ? 'pointer-events-none opacity-50' : ''
               }`}
-              href={`/${modelId}/${source}/${parseInt(defaultIndex, 10) + 1}`}
+              href={featureHref(modelId, source, parseInt(defaultIndex, 10) + 1)}
             >
               <ChevronRight className="h-4 w-4" />
               <div className="mt-0.5 text-center text-[8px] font-medium uppercase leading-none text-slate-400 group-hover:text-white">
@@ -117,76 +321,174 @@ export default function FeatureSelector({
         {showModel && !modelOnSeparateRow && (
           <ModelSelector modelId={modelId} modelIdChangedCallback={modelIdChanged} filterToRelease={filterToRelease} />
         )}
-        <SourceSelector
-          modelId={modelId}
-          defaultSource={source}
-          sourceChangedCallback={layerChanged}
-          defaultSourceSet={defaultSourceSet}
-          filterToRelease={filterToRelease}
-          filterToInferenceEnabled={filterToInferenceEnabled}
-          filterToFeaturedReleases={filterToFeaturedReleases}
-          filterToPublic={filterToPublic}
-        />
         <div className="flex flex-col">
-          <div className="flex h-10 max-h-[40px] min-h-[40px] flex-col items-center justify-center rounded border border-slate-300 bg-white px-0.5 py-0 text-center font-mono text-xs font-medium text-sky-700 placeholder-slate-400 focus:border-sky-700 focus:ring-0 sm:w-[60px] sm:px-1">
-            <input
-              type="text"
-              ref={indexInputRef}
-              value={index}
-              onChange={(e) => {
-                const newValue = parseInt(e.target.value, 10);
-                if (!Number.isNaN(newValue)) {
-                  setIndex(newValue.toString());
-                } else {
-                  setIndex('');
-                }
-              }}
-              onKeyDown={(event: React.KeyboardEvent<any>) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  router.push(`/${modelId}/${source}/${index}`);
-                }
-              }}
-              placeholder="0"
-              className="w-[50px] border-none bg-transparent px-0 py-0 text-center text-[11px] leading-none text-sky-700 placeholder-slate-400 focus:border-none focus:ring-0 sm:w-[60px] sm:text-xs"
-            />
-            <div className="mt-0.5 text-center font-mono text-[8px] font-medium leading-none text-slate-400">INDEX</div>
-          </div>
+          <SourceSelector
+            modelId={modelId}
+            defaultSource={source}
+            sourceChangedCallback={layerChanged}
+            defaultSourceSet={defaultSourceSet}
+            filterToRelease={filterToRelease}
+            filterToInferenceEnabled={filterToInferenceEnabled}
+            filterToFeaturedReleases={filterToFeaturedReleases}
+            filterToPublic={filterToPublic}
+            includeHeads={includeHeads}
+            numHeadLayers={numHeadLayers}
+            headLayers={headLayers}
+            selectedHeadLayer={headLayer}
+            headLayerChangedCallback={headLayerChanged}
+            compact={isNeuronPage}
+            noOptionsChangedCallback={setHasNoSources}
+            includeSteerableNeurons={includeSteerableNeurons}
+          />
+          {isNeuronPage && (
+            <div className="mt-0.5 flex flex-row gap-x-0.5">
+              <StepLink
+                href={featureHref(pageModelId, String(pageLayer - 1), pageIndex)}
+                disabled={!hasPrevLayer}
+                title="Previous layer, same index"
+              >
+                <ChevronLeft className="h-2.5 w-2.5" />
+                {hasPrevLayer && `Layer ${pageLayer - 1}`}
+              </StepLink>
+              <StepLink
+                href={featureHref(pageModelId, String(pageLayer + 1), pageIndex)}
+                disabled={!hasNextLayer}
+                title="Next layer, same index"
+              >
+                {hasNextLayer && `Layer ${pageLayer + 1}`}
+                <ChevronRight className="h-2.5 w-2.5" />
+              </StepLink>
+            </div>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            if (index === undefined || index.trim().length === 0) {
-              alert('Must enter a valid index.');
-              e.preventDefault();
-            } else if (/^\+?\d+$/.test(index) === false) {
-              alert('Index must be a positive integer.');
-              e.preventDefault();
-            } else {
-              // Get defaulttesttext from query params if present
-              const urlParams = new URLSearchParams(window.location.search);
-              const defaultTestText = urlParams.get('defaulttesttext');
-              const url = `/${modelId}/${source}/${index}${defaultTestText ? `?defaulttesttext=${defaultTestText}` : ''}`;
-              if (!exclusiveCallback) {
-                if (openInNewTab || e.metaKey || e.ctrlKey) {
-                  window.open(url, '_blank');
+
+        {includeHeads && headLayer !== undefined ? (
+          <>
+            <HeadIndexDropdown
+              modelId={modelId}
+              headLayer={headLayer}
+              numHeadIndexes={numHeadIndexes}
+              selectedIndex={index}
+              openInNewTab={openInNewTab}
+              keepHeadFinderOpen={headFinderActive}
+            />
+            {showHeadFinderToggle && includeHeads && headLayer !== undefined && (
+              <button
+                type="button"
+                onClick={onHeadFinderToggle}
+                aria-pressed={headFinderActive}
+                className={`flex h-10 max-h-[40px] min-h-[40px] select-none flex-col items-center justify-center rounded border px-2 focus:outline-none ${
+                  headFinderActive
+                    ? 'border-sky-600 bg-sky-600 text-white hover:bg-sky-700'
+                    : 'bg-slate-200 text-slate-500 hover:bg-sky-200 hover:text-sky-700'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+                <div className="mt-0.5 text-center text-[8px] font-medium uppercase leading-none">Finder</div>
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <div className={`flex flex-col ${indexStepLinks ? 'min-w-[68px]' : ''}`}>
+              <div
+                className={`flex ${
+                  indexStepLinks ? 'h-[22px] max-h-[22px] min-h-[22px]' : 'h-10 max-h-[40px] min-h-[40px]'
+                } flex-col items-center justify-center rounded border px-0.5 py-0 text-center font-mono text-xs font-medium text-sky-700 placeholder-slate-400 focus:border-sky-700 focus:ring-0 sm:w-[60px] sm:px-1 ${
+                  hasNoSources ? 'border-slate-200 bg-slate-50 opacity-50' : 'border-slate-300 bg-white'
+                }`}
+              >
+                <input
+                  type="text"
+                  ref={indexInputRef}
+                  disabled={hasNoSources}
+                  value={index}
+                  onChange={(e) => {
+                    const newValue = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(newValue)) {
+                      setIndex(newValue.toString());
+                    } else {
+                      setIndex('');
+                    }
+                  }}
+                  onKeyDown={(event: React.KeyboardEvent<any>) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      router.push(getHref ? getHref(modelId, source, index || '') : `/${modelId}/${source}/${index}`);
+                    }
+                  }}
+                  placeholder="0"
+                  className="w-[50px] border-none bg-transparent px-0 py-0 text-center text-[11px] leading-none text-sky-700 placeholder-slate-400 focus:border-none focus:ring-0 sm:w-[60px] sm:text-xs"
+                />
+                {!indexStepLinks && (
+                  <div className="mt-0.5 text-center font-mono text-[8px] font-medium leading-none text-slate-400">
+                    INDEX
+                  </div>
+                )}
+              </div>
+              {indexStepLinks && (
+                <div className="mt-0.5 flex flex-row gap-x-0.5">
+                  <StepLink
+                    href={featureHref(modelId, source, pageIndex - 1)}
+                    disabled={!(pageIndex > 0)}
+                    title="Previous index"
+                    heightClassName="h-4 max-h-4 min-h-4"
+                  >
+                    <ChevronLeft className="h-2.5 w-2.5" />
+                    Prev
+                  </StepLink>
+                  <StepLink
+                    href={featureHref(modelId, source, pageIndex + 1)}
+                    disabled={isNeuronPage && !hasNextIndex}
+                    title="Next index"
+                    heightClassName="h-4 max-h-4 min-h-4"
+                  >
+                    Next
+                    <ChevronRight className="h-2.5 w-2.5" />
+                  </StepLink>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                if (index === undefined || index.trim().length === 0) {
+                  alert('Must enter a valid index.');
+                  e.preventDefault();
+                } else if (/^\+?\d+$/.test(index) === false) {
+                  alert('Index must be a positive integer.');
+                  e.preventDefault();
                 } else {
-                  router.push(url);
+                  // Get defaulttesttext from query params if present
+                  const urlParams = new URLSearchParams(window.location.search);
+                  const defaultTestText = urlParams.get('defaulttesttext');
+                  const path = getHref ? getHref(modelId, source, index) : `/${modelId}/${source}/${index}`;
+                  const testTextParam = `${path.includes('?') ? '&' : '?'}defaulttesttext=${defaultTestText}`;
+                  const url = `${path}${defaultTestText ? testTextParam : ''}`;
+                  if (!exclusiveCallback) {
+                    if (openInNewTab || e.metaKey || e.ctrlKey) {
+                      window.open(url, '_blank');
+                    } else {
+                      router.push(url);
+                    }
+                  }
+                  if (callback) {
+                    callback({
+                      modelId,
+                      layer: source || '',
+                      index,
+                    });
+                  }
                 }
-              }
-              if (callback) {
-                callback({
-                  modelId,
-                  layer: source || '',
-                  index,
-                });
-              }
-            }
-          }}
-          className="flex h-10 max-h-[40px] min-h-[40px] select-none items-center justify-center rounded bg-slate-200 px-3 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white"
-        >
-          Go
-        </button>
+              }}
+              disabled={hasNoSources}
+              className="flex h-10 max-h-[40px] min-h-[40px] select-none items-center justify-center rounded bg-slate-200 px-3 text-[11px] font-medium uppercase text-slate-500 hover:bg-sky-700 hover:text-white disabled:pointer-events-none disabled:opacity-50"
+            >
+              Go
+            </button>
+          </>
+        )}
+        {trailing}
       </div>
     </div>
   );

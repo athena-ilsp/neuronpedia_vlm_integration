@@ -4,18 +4,20 @@ import {
   InferenceActivationAllResponse,
   InferenceActivationAllResult,
 } from '@/components/provider/inference-activation-all-provider';
+import { badRequest } from '@/lib/api-error';
+import { ActivationAllBatchResponse, ActivationAllResponse, ActivationImage } from '@/lib/api/inference-types';
 import { prisma } from '@/lib/db';
 import { createInferenceActivationsAndReturn } from '@/lib/db/activation';
 import { getNeuronsForSearcher } from '@/lib/db/neuron';
+import { sourceSetRanksByPercentile } from '@/lib/db/neuron-dashboard';
 import { assertUserCanAccessModelAndSourceSet } from '@/lib/db/userCanAccess';
 import {
   DEMO_MODE,
   INFERENCE_ACTIVATION_USER_ID_DO_NOT_INCLUDE_IN_PUBLIC_ACTIVATIONS,
   PUBLIC_ACTIVATIONS_USER_IDS,
 } from '@/lib/env';
-import { runInferenceActivationAll } from '@/lib/utils/inference';
+import { InferenceImageInput, runInferenceActivationAll } from '@/lib/utils/inference';
 import { RequestOptionalUser, withOptionalUser } from '@/lib/with-user';
-import { ActivationAllBatchPost200Response, ActivationAllPost200Response } from 'neuronpedia-inference-client';
 import { NextResponse } from 'next/server';
 
 // Hobby plans don't support > 60 seconds
@@ -86,6 +88,13 @@ const DEFAULT_DENSITY_THRESHOLD = -1;
  *                 description: The max number of results to return. May return fewer if density threshold is used. Max is 100.
  *                 type: number
  *                 default: 50
+ *               imageBase64:
+ *                 description: Optional. A base64 image (bare or a data URL) for a vision-language model whose inference host takes images. The prompt is then chat-formatted with the image first, `text` may be empty, and only a single prompt is allowed. Image searches are not cached.
+ *                 type: string
+ *               ignoreChatTemplateTokens:
+ *                 description: Optional, with an image. Rank features on the image and text only, ignoring the tokens the chat template added.
+ *                 type: boolean
+ *                 default: false
  *     responses:
  *       200:
  *         description: Successful search with results
@@ -94,6 +103,24 @@ const DEFAULT_DENSITY_THRESHOLD = -1;
  *             schema:
  *               type: object
  *               properties:
+ *                 image:
+ *                   description: Present for an image search. Where the image landed in `tokens`.
+ *                   type: object
+ *                   properties:
+ *                     imageToken:
+ *                       type: string
+ *                     tokenPositions:
+ *                       type: array
+ *                       items:
+ *                         type: number
+ *                     gridRows:
+ *                       type: number
+ *                     gridCols:
+ *                       type: number
+ *                     templateTokenPositions:
+ *                       type: array
+ *                       items:
+ *                         type: number
  *                 tokens:
  *                   type: array
  *                   items:
@@ -117,6 +144,9 @@ const DEFAULT_DENSITY_THRESHOLD = -1;
  *                         type: number
  *                       maxValueIndex:
  *                         type: number
+ *                       rankedByLowest:
+ *                         description: Only for neuron source sets ranked by percentile. True when the neuron matched by its lowest (most negative) activation on the sort tokens, not its highest.
+ *                         type: boolean
  *       400:
  *         description: Invalid request body or missing search text.
  *       500:
@@ -125,12 +155,21 @@ const DEFAULT_DENSITY_THRESHOLD = -1;
 
 export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
   const body = await request.json();
-  // VLM change: allow empty text when an image is provided (image-only search)
-  if ((body.text === undefined || body.text === null || body.text === '') && !body.imageBase64) {
-    throw new Error('Missing search text.');
+  if (body.imageBase64 !== undefined && (typeof body.imageBase64 !== 'string' || body.imageBase64 === '')) {
+    throw badRequest('imageBase64 must be a non-empty base64 string.');
   }
-  if (body.text === undefined || body.text === null) {
+  const image: InferenceImageInput | undefined = body.imageBase64
+    ? { imageBase64: body.imageBase64, ignoreChatTemplateTokens: body.ignoreChatTemplateTokens === true }
+    : undefined;
+  if (image && Array.isArray(body.text)) {
+    throw badRequest('An image can only be searched with a single prompt, not a batch.');
+  }
+  // With an image, text is optional.
+  if (image && (body.text === undefined || body.text === null)) {
     body.text = '';
+  }
+  if (!image && (body.text === undefined || body.text === null || body.text === '')) {
+    throw badRequest('Missing search text.');
   }
 
   console.log(body);
@@ -142,24 +181,20 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
 
   const numResults = body.numResults || NUMBER_TOP_RESULTS;
   if (numResults < 1) {
-    throw new Error('numResults must be greater than 0.');
+    throw badRequest('numResults must be greater than 0.');
   } else if (numResults > 100) {
-    throw new Error('numResults must be less than 100.');
+    throw badRequest('numResults must be less than 100.');
   }
 
   const densityThreshold = body.densityThreshold || DEFAULT_DENSITY_THRESHOLD;
   if (densityThreshold !== DEFAULT_DENSITY_THRESHOLD && (densityThreshold <= 0 || densityThreshold >= 1)) {
-    throw new Error('densityThreshold must be between 0 and 1.');
-  }
-  try {
-    await assertUserCanAccessModelAndSourceSet(modelId, sourceSetName, request.user);
-  } catch (error) {
-    return NextResponse.json({ message: error instanceof Error ? error.message : 'Unknown Error' }, { status: 500 });
+    throw badRequest('densityThreshold must be between 0 and 1.');
   }
 
-  // VLM change: image searches and topK searches are never cached
-  const isImageSearch = !!body.imageBase64;
-  const isTopKSearch = body.topK !== undefined && body.topK !== null;
+  // Throws a 404 ApiError, which the wrapper renders. Catching it here to return 500 was
+  // reporting a caller's typo as a Neuronpedia outage.
+  await assertUserCanAccessModelAndSourceSet(modelId, sourceSetName, request.user);
+  const rankByPercentile = await sourceSetRanksByPercentile(modelId, sourceSetName);
 
   // if it's a batch search, we don't need to check savedSearch or fetch the feature
   if (Array.isArray(body.text)) {
@@ -172,7 +207,8 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       sortIndexes,
       body.ignoreBos,
       request.user,
-    )) as ActivationAllBatchPost200Response;
+      rankByPercentile,
+    )) as ActivationAllBatchResponse;
 
     const batchResults: InferenceActivationAllResponse[] = [];
     resultsBatch.results.forEach((promptSearchAllResult) => {
@@ -186,11 +222,11 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
           maxValueIndex: activation.maxValueIndex,
           values: activation.values,
           neuron: undefined,
-          dfaValues: activation.dfaValues,
-          dfaTargetIndex: activation.dfaTargetIndex,
-          dfaMaxValue: activation.dfaMaxValue,
+          dfaValues: activation.dfaValues ?? undefined,
+          dfaTargetIndex: activation.dfaTargetIndex ?? undefined,
+          dfaMaxValue: activation.dfaMaxValue ?? undefined,
+          rankedByLowest: activation.rankedByLowest ?? undefined,
         })),
-        counts: promptSearchAllResult.counts,
         sortIndexes,
       };
       batchResults.push(result);
@@ -198,64 +234,67 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
 
     return NextResponse.json({ results: batchResults });
   }
-  // see if we found this before (skip cache for image/topK searches)
-  const savedSearch = !isImageSearch && !isTopKSearch && await prisma.savedSearch.findUnique({
-    where: {
-      modelId_query: {
-        modelId,
-        query: body.text,
-        selectedLayers,
-        sortByIndexes: sortIndexes,
-        sourceSet: sourceSetName,
-        ignoreBos: body.ignoreBos,
-        numResults,
-        densityThreshold,
-      },
-    },
-    include: {
-      activations: {
-        orderBy: {
-          order: 'asc',
+  // see if we found this before. The cache key has no ranking method or image, so those searches skip it.
+  const skipCache = rankByPercentile || !!image;
+  const savedSearch = skipCache
+    ? null
+    : await prisma.savedSearch.findUnique({
+        where: {
+          modelId_query: {
+            modelId,
+            query: body.text,
+            selectedLayers,
+            sortByIndexes: sortIndexes,
+            sourceSet: sourceSetName,
+            ignoreBos: body.ignoreBos,
+            numResults,
+            densityThreshold,
+          },
         },
         include: {
-          activation: {
+          activations: {
+            orderBy: {
+              order: 'asc',
+            },
             include: {
-              neuron: {
+              activation: {
                 include: {
-                  activations: {
-                    orderBy: {
-                      maxValue: 'desc',
-                    },
-                    take: 1,
-                    where: {
-                      creatorId: {
-                        in: PUBLIC_ACTIVATIONS_USER_IDS,
+                  neuron: {
+                    include: {
+                      activations: {
+                        orderBy: {
+                          maxValue: 'desc',
+                        },
+                        take: 1,
+                        where: {
+                          creatorId: {
+                            in: PUBLIC_ACTIVATIONS_USER_IDS,
+                          },
+                        },
                       },
+                      explanations: {
+                        // include: {
+                        //   author: {
+                        //     select: {
+                        //       name: true,
+                        //     },
+                        //   },
+                        //   votes: true,
+                        // },
+                        orderBy: [{ scoreV2: 'desc' }, { scoreV1: 'desc' }],
+                      },
+                      model: true,
                     },
                   },
-                  explanations: {
-                    // include: {
-                    //   author: {
-                    //     select: {
-                    //       name: true,
-                    //     },
-                    //   },
-                    //   votes: true,
-                    // },
-                    orderBy: [{ scoreV2: 'desc' }, { scoreV1: 'desc' }],
-                  },
-                  model: true,
                 },
               },
             },
           },
         },
-      },
-    },
-  });
+      });
 
-  let counts: number[][] = [];
   let hasMissingNeuron = false;
+  let imageInfo: ActivationImage | undefined;
 
   if (savedSearch) {
     console.log('found saved search');
@@ -265,7 +304,6 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
     // eslint-disable-next-line
     var searchResults: InferenceActivationAllResult[] = [];
     activations.forEach((activation) => {
-      // eslint-disable-next-line
       searchResults.push({
         modelId,
         layer: activation.layer,
@@ -274,17 +312,14 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
         maxValueIndex: activation.maxValueTokenIndex,
         values: activation.values,
         neuron: activation.neuron,
-        dfaValues: activation.dfaValues,
+        dfaValues: activation.dfaValues ?? undefined,
         dfaMaxValue: activation.dfaMaxValue !== null ? activation.dfaMaxValue : undefined,
         dfaTargetIndex: activation.dfaTargetIndex !== null ? activation.dfaTargetIndex : undefined,
       });
     });
-    if (savedSearch.counts.length > 0) {
-      counts = JSON.parse(savedSearch.counts) as number[][];
-    }
   } else {
     console.log('no saved search found');
-    const result: ActivationAllPost200Response = (await runInferenceActivationAll(
+    const result: ActivationAllResponse = (await runInferenceActivationAll(
       modelId,
       sourceSetName,
       body.text,
@@ -293,9 +328,10 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       sortIndexes,
       body.ignoreBos,
       request.user,
-      body.imageBase64, // VLM change: pass image for VLM models
-      body.topK, // VLM change: pass top-k features per token
-    )) as ActivationAllPost200Response;
+      rankByPercentile,
+      image,
+    )) as ActivationAllResponse;
+    imageInfo = result.image ?? undefined;
 
     console.log('got activations: ', result.activations.length);
     console.log('got tokens: ', result.tokens.length);
@@ -305,7 +341,6 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
     // var so that it can be accessed later in the outer scope
     // eslint-disable-next-line
     var { tokens } = result;
-    counts = result.counts || [];
     const { activations } = result;
 
     // create searchresults
@@ -319,7 +354,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       if (!neuron) {
         console.log(`couldnt find neuron for activation: ${activation.index}`);
         hasMissingNeuron = true;
-        // eslint-disable-next-line
+
         searchResults.push({
           modelId,
           layer: activation.source,
@@ -328,9 +363,10 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
           maxValueIndex: activation.maxValueIndex,
           values: activation.values,
           neuron: undefined,
-          dfaValues: activation.dfaValues,
-          dfaTargetIndex: activation.dfaTargetIndex,
-          dfaMaxValue: activation.dfaMaxValue,
+          dfaValues: activation.dfaValues ?? undefined,
+          dfaTargetIndex: activation.dfaTargetIndex ?? undefined,
+          dfaMaxValue: activation.dfaMaxValue ?? undefined,
+          rankedByLowest: activation.rankedByLowest ?? undefined,
         });
         return;
       }
@@ -339,11 +375,12 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
         console.log(`skipping dense neuron: ${neuron.index}`);
         return;
       }
+      // A percentile rank already says how strong a match is, and it can be on the negative side.
       if (
+        rankByPercentile ||
         (sortIndexes.length === 0 && activation.maxValue > 0) ||
-        (sortIndexes.length > 0 && activation.sumValues !== undefined && activation.sumValues > 0)
+        (sortIndexes.length > 0 && activation.sumValues != null && activation.sumValues > 0)
       ) {
-        // eslint-disable-next-line
         searchResults.push({
           modelId,
           layer: neuron.layer,
@@ -352,25 +389,25 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
           maxValueIndex: activation.maxValueIndex,
           values: activation.values,
           neuron,
-          dfaValues: activation.dfaValues,
-          dfaTargetIndex: activation.dfaTargetIndex,
-          dfaMaxValue: activation.dfaMaxValue,
+          dfaValues: activation.dfaValues ?? undefined,
+          dfaTargetIndex: activation.dfaTargetIndex ?? undefined,
+          dfaMaxValue: activation.dfaMaxValue ?? undefined,
+          rankedByLowest: activation.rankedByLowest ?? undefined,
         });
       }
     });
   }
 
   const toReturn: InferenceActivationAllResponse = {
-    // eslint-disable-next-line
     tokens,
-    // eslint-disable-next-line
+
     result: searchResults,
-    counts,
     sortIndexes,
+    ...(imageInfo ? { image: imageInfo } : {}),
   };
 
-  // if not a cached retrieval, make savedsearch (skip for image searches)
-  if (!savedSearch && !hasMissingNeuron && !isImageSearch) {
+  // if not a cached retrieval, make savedsearch (not for image searches: the image is not stored)
+  if (!savedSearch && !hasMissingNeuron && !skipCache) {
     // look up the userid to use for creating search
     if (request.user) {
       // eslint-disable-next-line
@@ -396,14 +433,12 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
       dfaMaxValue: number | undefined;
       creatorId: string;
     }[] = [];
-    // eslint-disable-next-line
+
     console.log(`creating: ${searchResults.length}`);
 
-    // eslint-disable-next-line
     searchResults.forEach((searchResult) => {
       if (searchResult.neuron) {
         toCreateMany.push({
-          // eslint-disable-next-line
           tokens,
           index: searchResult.index,
           layer: searchResult.layer,
@@ -415,7 +450,7 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
           dfaValues: searchResult.dfaValues,
           dfaTargetIndex: searchResult.dfaTargetIndex,
           dfaMaxValue: searchResult.dfaMaxValue,
-          // eslint-disable-next-line
+
           creatorId: userIdForSearch,
         });
       }
@@ -442,23 +477,19 @@ export const POST = withOptionalUser(async (request: RequestOptionalUser) => {
 
     if (DEMO_MODE) {
       console.log('skipping saved search creation in demo mode');
-    } else if (isTopKSearch || isImageSearch) {
-      console.log('skipping saved search creation for topK/image search');
     } else {
-      // eslint-disable-next-line
       const savedSearch = await prisma.savedSearch.create({
         data: {
           modelId,
           query: body.text,
           selectedLayers,
           sortByIndexes: sortIndexes,
-          // eslint-disable-next-line
+
           tokens,
-          // eslint-disable-next-line
+
           userId: userIdForSearch,
           sourceSet: sourceSetName,
           ignoreBos: body.ignoreBos,
-          counts: JSON.stringify(counts),
           numResults,
           densityThreshold,
         },

@@ -7,24 +7,15 @@ import { usePathname } from 'next/navigation';
 export default function Footer() {
   const pathname = usePathname();
 
-  if (pathname.toLowerCase().includes('sae-bench-anonymized')) {
+  if (pathname.toLowerCase().includes('sae-bench-anonymized') || pathname.toLowerCase().startsWith('/explorer')) {
     return <div />;
   }
   return (
     <div className="hidden w-full flex-row items-center justify-between gap-x-5 bg-slate-50 px-5 py-1 text-[11px] text-slate-400 sm:flex">
       <div className="-mt-1.5 hidden flex-row items-center justify-center sm:flex">
         {IS_ACTUALLY_NEURONPEDIA_ORG ? (
-          // <iframe
-          //   title="Neuronpedia Status"
-          //   src="https://status.neuronpedia.org/badge?theme=light"
-          //   className="scale-75"
-          //   width="250"
-          //   height="24"
-          //   frameBorder="0"
-          //   scrolling="no"
-          // />
           <iframe
-            src="https://uptimemonitor-production.up.railway.app/api/public/badge?theme=light"
+            src="https://status.neuronpedia.org/api/public/badge?theme=light"
             width="250"
             className="scale-75"
             height="24"
@@ -37,7 +28,7 @@ export default function Footer() {
         )}
       </div>
       <div className="flex flex-1 flex-row items-center justify-end gap-x-3 sm:gap-x-5">
-        <div className="whitespace-nowrap">© Neuronpedia 2025</div>
+        <div className="whitespace-nowrap">© Neuronpedia 2026</div>
         <Link
           href="/privacy"
           className="flex cursor-pointer items-center whitespace-nowrap px-0 py-0.5 transition-all hover:text-sky-700 hover:underline sm:px-0 sm:py-0"
@@ -59,7 +50,7 @@ export default function Footer() {
           GitHub
         </Link>
         <Link
-          href="https://join.slack.com/t/opensourcemechanistic/shared_invite/zt-3m2fulfeu-0LnVnF8yCrKJYQvWLuCQaQ"
+          href="https://join.slack.com/t/opensourcemechanistic/shared_invite/zt-4fi8qynnl-n2QrsTx3eJZHFHJ3Qzab4A"
           target="_blank"
           rel="noreferrer"
           className="flex cursor-pointer items-center whitespace-nowrap px-0 py-0.5 transition-all hover:text-sky-700 hover:underline sm:px-0 sm:py-0"

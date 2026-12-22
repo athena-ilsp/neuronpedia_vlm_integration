@@ -14,23 +14,41 @@ import {
   GRAPH_DESIREDLOGITPROB_MAX,
   GRAPH_DESIREDLOGITPROB_MIN,
   GRAPH_EDGETHRESHOLD_DEFAULT,
+  GRAPH_EDGETHRESHOLD_DEFAULT_LORSA,
   GRAPH_EDGETHRESHOLD_MAX,
+  GRAPH_EDGETHRESHOLD_MAX_LORSA,
   GRAPH_EDGETHRESHOLD_MIN,
+  GRAPH_EDGETHRESHOLD_MIN_LORSA,
   GRAPH_GENERATION_ENABLED_MODELS,
+  GRAPH_IMAGE_INPUT_MODELS,
   GRAPH_MAX_PROMPT_LENGTH_CHARS,
   GRAPH_MAX_TOKENS,
   GRAPH_MAXFEATURENODES_DEFAULT,
+  GRAPH_MAXFEATURENODES_DEFAULT_LORSA,
   GRAPH_MAXFEATURENODES_MAX,
+  GRAPH_MAXFEATURENODES_MAX_LORSA,
   GRAPH_MAXFEATURENODES_MIN,
+  GRAPH_MAXFEATURENODES_MIN_LORSA,
   GRAPH_MAXNLOGITS_DEFAULT,
   GRAPH_MAXNLOGITS_MAX,
   GRAPH_MAXNLOGITS_MIN,
   GRAPH_NODETHRESHOLD_DEFAULT,
+  GRAPH_NODETHRESHOLD_DEFAULT_LORSA,
   GRAPH_NODETHRESHOLD_MAX,
+  GRAPH_NODETHRESHOLD_MAX_LORSA,
   GRAPH_NODETHRESHOLD_MIN,
+  GRAPH_NODETHRESHOLD_MIN_LORSA,
+  GRAPH_QKTOPFRACTION_DEFAULT,
+  GRAPH_QKTOPFRACTION_MAX,
+  GRAPH_QKTOPFRACTION_MIN,
+  GRAPH_QKTOPK_DEFAULT,
+  GRAPH_QKTOPK_MAX,
+  GRAPH_QKTOPK_MIN,
+  GraphChatMessage,
   graphGenerateSchemaClient,
   GraphTokenizeResponse,
-  RUNPOD_BUSY_ERROR,
+  LORSA_MAX_TOKENS,
+  LORSA_MODELS,
 } from '@/lib/utils/graph';
 import * as RadixSelect from '@radix-ui/react-select';
 import * as RadixSlider from '@radix-ui/react-slider';
@@ -41,7 +59,13 @@ import { useSession } from 'next-auth/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactTextareaAutosize from 'react-textarea-autosize';
 
+import ImageInput from '@/components/inference-searcher/image-input';
+import { chipLabel, imagePositionsFromTokens, textTokenCount, tokenChips } from '@/lib/utils/image-prompt';
 import { ChatMessage } from '@/lib/utils/steer';
+
+// Sentinel for the "every graph host was busy" case, which reaches us as a 503
+// and gets a friendlier message than a generic failure.
+const AT_CAPACITY_ERROR = 'AT_CAPACITY';
 
 const BORING_TOKENS = ['<strong>', '<em>', '<code>', '<b>', '<i>', '<think>', '</think>', '<|im_start|>', '<|im_end|>'];
 const BORING_SYMBOLS = ['*', '**', '`', '```', '-', '–', '—', '_', '__', '~', '='];
@@ -51,6 +75,29 @@ const isBoringToken = (token: string) => {
   return BORING_TOKENS.includes(trimmedToken) || BORING_SYMBOLS.includes(trimmedToken);
 };
 
+const isLorsa = (modelId: string) => LORSA_MODELS.includes(modelId);
+
+const getNodeThresholdMin = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_NODETHRESHOLD_MIN_LORSA : GRAPH_NODETHRESHOLD_MIN;
+const getNodeThresholdMax = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_NODETHRESHOLD_MAX_LORSA : GRAPH_NODETHRESHOLD_MAX;
+const getNodeThresholdDefault = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_NODETHRESHOLD_DEFAULT_LORSA : GRAPH_NODETHRESHOLD_DEFAULT;
+
+const getEdgeThresholdMin = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_EDGETHRESHOLD_MIN_LORSA : GRAPH_EDGETHRESHOLD_MIN;
+const getEdgeThresholdMax = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_EDGETHRESHOLD_MAX_LORSA : GRAPH_EDGETHRESHOLD_MAX;
+const getEdgeThresholdDefault = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_EDGETHRESHOLD_DEFAULT_LORSA : GRAPH_EDGETHRESHOLD_DEFAULT;
+
+const getMaxFeatureNodesMin = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_MAXFEATURENODES_MIN_LORSA : GRAPH_MAXFEATURENODES_MIN;
+const getMaxFeatureNodesMax = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_MAXFEATURENODES_MAX_LORSA : GRAPH_MAXFEATURENODES_MAX;
+const getMaxFeatureNodesDefault = (modelId: string) =>
+  isLorsa(modelId) ? GRAPH_MAXFEATURENODES_DEFAULT_LORSA : GRAPH_MAXFEATURENODES_DEFAULT;
+
 interface FormValues {
   prompt: string;
   modelId: string;
@@ -59,10 +106,10 @@ interface FormValues {
   nodeThreshold: number;
   edgeThreshold: number;
   maxFeatureNodes: number;
+  qkTopFraction: number;
+  qkTopk: number;
   sourceSetName: string;
   slug: string;
-  imageBase64?: string;
-  topKPerPosition?: number;
 }
 
 interface GenerateGraphResponse {
@@ -73,34 +120,74 @@ interface GenerateGraphResponse {
   numLinks: number;
 }
 
-// Helper component to observe Formik values and trigger tokenization
+// these are used for custom UI elements for instruct models
+const GRAPH_INSTRUCT_QWEN = ['qwen3-4b'];
+const GRAPH_INSTRUCT_GEMMA_3 = ['gemma-3-4b-it'];
+const SLOWER_MODELS = ['gemma-3-4b-it', 'qwen3-1.7b'];
+const IMAGE_GRAPH_ESTIMATED_SECONDS = 240;
+
+const isInstructModel = (id: string) => GRAPH_INSTRUCT_QWEN.includes(id) || GRAPH_INSTRUCT_GEMMA_3.includes(id);
+
+// The chat turns to send to the graph server, or null when this isn't a chat.
+//
+// A trailing EMPTY assistant turn is deliberate and must survive: it leaves the
+// model's turn open, which is what makes the graph show how the model answers.
+// Drop it and the prompt ends on the user's turn, so the graph shows the model
+// predicting what the user says next instead. Blank turns anywhere else are just
+// half-finished edits.
+const messagesToSend = (modelId: string, chatPrompts: ChatMessage[]): ChatMessage[] | null => {
+  if (!isInstructModel(modelId) || chatPrompts.length === 0) {
+    return null;
+  }
+  const lastIndex = chatPrompts.length - 1;
+  const kept = chatPrompts.filter((m, i) => m.content.trim().length > 0 || (i === lastIndex && m.role === 'assistant'));
+  // An open turn is only meaningful after something to continue from, so a chat
+  // the user hasn't typed anything into yet is still "nothing to send".
+  return kept.some((m) => m.content.trim().length > 0) ? kept : null;
+};
+
+// Helper component to observe Formik values and trigger tokenization. For
+// instruct models it passes structured `messages` (the graph server renders the
+// chat template); otherwise it passes the raw `prompt` string.
 const FormikValuesObserver: React.FC<{
   prompt: string;
   modelId: string;
   sourceSetName: string;
   maxNLogits: number;
   desiredLogitProb: number;
-  imageBase64?: string;
-  debouncedTokenize: (
-    modelId: string,
-    prompt: string,
-    sourceSetName: string,
-    maxNLogits: number,
-    desiredLogitProb: number,
-    imageBase64?: string,
-  ) => void;
-  // eslint-disable-next-line
-}> = ({ prompt, modelId, sourceSetName, maxNLogits, desiredLogitProb, imageBase64, debouncedTokenize }) => {
+  messages: GraphChatMessage[] | null;
+  image: string | undefined;
+  // Set while we still don't know what to tokenize (see `awaitingPromptParse`).
+  paused: boolean;
+  debouncedTokenize: _.DebouncedFunc<
+    (
+      modelId: string,
+      prompt: string,
+      sourceSetName: string,
+      maxNLogits: number,
+      desiredLogitProb: number,
+      messages: GraphChatMessage[] | null,
+      image: string | undefined,
+    ) => void
+  >;
+}> = ({ prompt, modelId, sourceSetName, maxNLogits, desiredLogitProb, messages, image, paused, debouncedTokenize }) => {
+  const messagesKey = messages ? JSON.stringify(messages) : '';
   useEffect(() => {
-    debouncedTokenize(modelId, prompt, sourceSetName, maxNLogits, desiredLogitProb, imageBase64);
-  }, [prompt, modelId, maxNLogits, desiredLogitProb, imageBase64, debouncedTokenize]);
+    if (paused) {
+      // Also drop anything already queued against the pre-parse prompt.
+      debouncedTokenize.cancel();
+      return;
+    }
+    debouncedTokenize(modelId, prompt, sourceSetName, maxNLogits, desiredLogitProb, messages, image);
+    // messagesKey stands in for `messages` (stable string) in the dep list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prompt, modelId, maxNLogits, desiredLogitProb, messagesKey, image, paused, debouncedTokenize]);
 
   return null;
 };
 
 // Helper function to format seconds into "X min, Y sec"
 const formatCountdown = (totalSeconds: number): string => {
-  // eslint-disable-next-line
   if (totalSeconds < 0) totalSeconds = 0;
   const m = Math.floor(totalSeconds / 60);
   const s = Math.round(totalSeconds % 60);
@@ -129,39 +216,18 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
   const [countdownTime, setCountdownTime] = useState<number | null>(null);
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   const [chatPrompts, setChatPrompts] = useState<ChatMessage[]>([]);
-  const [imageBase64, setImageBase64] = useState<string | undefined>(undefined);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | undefined>(undefined);
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  const VLM_IMAGE_SEQ_LENGTH = 256;
+  // Optional image (data URL) for a vision-language model.
+  const [image, setImage] = useState<string | undefined>(undefined);
+  const imageInputSupported = GRAPH_IMAGE_INPUT_MODELS.includes(selectedModelId || '');
+  const numImagePatches = graphTokenizeResponse
+    ? imagePositionsFromTokens(graphTokenizeResponse.input_tokens).length
+    : 0;
+  const [tokenizeError, setTokenizeError] = useState<string | null>(null);
+  const [parsedChatKey, setParsedChatKey] = useState<string | null>(null);
 
   const session = useSession();
   const { setSignInModalOpen, getHasGraphsSourceSetsForModelId } = useGlobalContext();
   const formikRef = useRef<FormikProps<FormValues>>(null);
-
-  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const result = ev.target?.result as string;
-      setImagePreviewUrl(result);
-      const base64Data = result.split(',')[1];
-      setImageBase64(base64Data);
-      if (formikRef.current) {
-        formikRef.current.setFieldValue('imageBase64', base64Data);
-      }
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function clearImage() {
-    setImageBase64(undefined);
-    setImagePreviewUrl(undefined);
-    if (imageInputRef.current) imageInputRef.current.value = '';
-    if (formikRef.current) {
-      formikRef.current.setFieldValue('imageBase64', undefined);
-    }
-  }
 
   useEffect(() => {
     if (showGenerateModal) {
@@ -175,183 +241,149 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
     sourceSetName: selectedSourceSetName || '',
     maxNLogits: GRAPH_MAXNLOGITS_DEFAULT,
     desiredLogitProb: GRAPH_DESIREDLOGITPROB_DEFAULT,
-    nodeThreshold: GRAPH_NODETHRESHOLD_DEFAULT,
-    edgeThreshold: GRAPH_EDGETHRESHOLD_DEFAULT,
-    maxFeatureNodes: GRAPH_MAXFEATURENODES_DEFAULT,
+    nodeThreshold: getNodeThresholdDefault(selectedModelId),
+    edgeThreshold: getEdgeThresholdDefault(selectedModelId),
+    maxFeatureNodes: getMaxFeatureNodesDefault(selectedModelId),
+    qkTopFraction: GRAPH_QKTOPFRACTION_DEFAULT,
+    qkTopk: GRAPH_QKTOPK_DEFAULT,
     slug: '',
-    imageBase64: undefined,
-    topKPerPosition: 0,
   };
 
-  // these are used for custom UI elements for instruct models
-  const GRAPH_INSTRUCT_QWEN = ['qwen3-4b'];
-  const GRAPH_INSTRUCT_GEMMA_3 = ['gemma-3-4b-it'];
+  // Identifies the parse below, so a render can tell whether `chatPrompts` is
+  // already caught up with the prompt Remix seeded. Null when there's nothing to
+  // parse (a from-scratch graph starts with an empty prompt).
+  const chatParseKey =
+    generateGraphModalPrompt && selectedModelId
+      ? JSON.stringify([selectedModelId, selectedSourceSetName ?? '', generateGraphModalPrompt])
+      : null;
 
-  const convertPromptToChatPromptsQwen = (prompt: string): ChatMessage[] => {
-    const prompts: ChatMessage[] = [];
+  // The parse rewrites what we'd tokenize either way, so tokenizing before it
+  // lands means two requests for one answer: on a chat model we send the turns
+  // it recovers rather than the rendered string, and on a base model we adopt
+  // the BOS-stripped prompt it echoes back. Only ever true for a Remix seed —
+  // a from-scratch graph has no prompt to parse, so typing isn't held up.
+  const awaitingPromptParse = chatParseKey !== null && chatParseKey !== parsedChatKey;
 
-    // Split by the start tokens to find each message
-    const parts = prompt.split(/<\|im_start\|>/);
-
-    for (let i = 1; i < parts.length; i += 1) {
-      // Skip first empty part
-      const part = parts[i];
-
-      // Find the role and content
-      const lines = part.split('\n');
-      if (lines.length < 2) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-
-      const role = lines[0].trim();
-      const contentLines = lines.slice(1);
-
-      // Remove <|im_end|> if present at the end
-      let content = contentLines.join('\n');
-      if (content.endsWith('<|im_end|>')) {
-        content = content.slice(0, -10); // Remove '<|im_end|>'
-      }
-
-      if (role === 'system' || role === 'user' || role === 'assistant') {
-        prompts.push({
-          role: role as ChatMessage['role'],
-          content: content.trim(),
-        });
-      }
-    }
-
-    return prompts;
-  };
-
-  // Gemma 3 format: <bos><start_of_turn>user\n{content}<end_of_turn>\n<start_of_turn>model\n{content}<end_of_turn>
-  // Note: Gemma 3 does NOT have system prompts, and uses "model" instead of "assistant"
-  const convertPromptToChatPromptsGemma3 = (prompt: string): ChatMessage[] => {
-    const prompts: ChatMessage[] = [];
-
-    // Remove <bos> if present at the start
-    let cleanedPrompt = prompt;
-    if (cleanedPrompt.startsWith('<bos>')) {
-      cleanedPrompt = cleanedPrompt.slice(5);
-    }
-
-    // Split by <start_of_turn> to find each message
-    const parts = cleanedPrompt.split(/<start_of_turn>/);
-
-    for (let i = 1; i < parts.length; i += 1) {
-      // Skip first empty part
-      const part = parts[i];
-
-      // Find the role and content
-      const lines = part.split('\n');
-      if (lines.length < 2) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-
-      const role = lines[0].trim();
-      const contentLines = lines.slice(1);
-
-      // Remove <end_of_turn> if present at the end
-      let content = contentLines.join('\n');
-      if (content.endsWith('<end_of_turn>')) {
-        content = content.slice(0, -13); // Remove '<end_of_turn>'
-      }
-      // Also handle trailing newline after <end_of_turn>
-      content = content.replace(/<end_of_turn>\n?$/, '');
-
-      // Gemma 3 uses "model" for assistant role
-      if (role === 'user') {
-        prompts.push({
-          role: 'user',
-          content: content.trim(),
-        });
-      } else if (role === 'model') {
-        prompts.push({
-          role: 'assistant',
-          content: content.trim(),
-        });
-      }
-    }
-
-    return prompts;
-  };
-
+  // Remix flow: an existing graph's stored prompt is an already-rendered template
+  // string, so it has to be turned back into editable chat turns. The graph
+  // server does that against the model's own chat template, which is why no
+  // per-family token knowledge lives here. A base model (or a plain-text prompt)
+  // comes back as `messages: null`, leaving the raw prompt field in charge — but
+  // still with the BOS-stripped string, which is the other half of the same job.
   useEffect(() => {
-    if (generateGraphModalPrompt) {
-      let prompts: ChatMessage[] = [];
-      if (GRAPH_INSTRUCT_QWEN.includes(selectedModelId)) {
-        prompts = convertPromptToChatPromptsQwen(generateGraphModalPrompt);
-      } else if (GRAPH_INSTRUCT_GEMMA_3.includes(selectedModelId)) {
-        prompts = convertPromptToChatPromptsGemma3(generateGraphModalPrompt);
-      }
-      setChatPrompts(prompts);
-    } else {
+    if (!generateGraphModalPrompt || !selectedModelId) {
       setChatPrompts([]);
+      return undefined;
     }
-  }, [generateGraphModalPrompt]);
-
-  const isInstructAndDoesntStartWithSpecialToken = (modelId: string, prompt: string) => {
-    if (GRAPH_INSTRUCT_GEMMA_3.includes(modelId)) {
-      return !prompt.startsWith('<bos>') && !prompt.startsWith('<start_of_turn>');
-    }
-    if (GRAPH_INSTRUCT_QWEN.includes(modelId)) {
-      return !prompt.startsWith('<|im_start|>');
-    }
-    return false;
-  };
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch('/api/graph/parse-chat-prompt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: generateGraphModalPrompt,
+            modelId: selectedModelId,
+            sourceSetName: selectedSourceSetName || undefined,
+          }),
+        });
+        if (cancelled) return;
+        if (!response.ok) {
+          setChatPrompts([]);
+          return;
+        }
+        const json = await response.json();
+        if (cancelled) return;
+        setChatPrompts(Array.isArray(json.messages) ? (json.messages as ChatMessage[]) : []);
+        // On a base model the raw textarea IS the prompt, and Remix seeded it
+        // with the stored string, BOS and all. The server echoes that string
+        // back stripped against the model's own tokenizer, so adopt it — unless
+        // the user got a keystroke in first, in which case their edit wins.
+        if (
+          !isInstructModel(selectedModelId) &&
+          typeof json.prompt === 'string' &&
+          formikRef.current?.values.prompt === generateGraphModalPrompt
+        ) {
+          formikRef.current.setFieldValue('prompt', json.prompt);
+        }
+      } catch {
+        if (!cancelled) setChatPrompts([]);
+      } finally {
+        // Every outcome, including a failed parse, releases the tokenize hold.
+        if (!cancelled) setParsedChatKey(chatParseKey);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [generateGraphModalPrompt, selectedModelId, selectedSourceSetName, chatParseKey]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const debouncedTokenize = useCallback(
     _.debounce(
-      async (modelId: string, prompt: string, sourceSetName: string, maxNLogits: number, desiredLogitProb: number, optionalImageBase64?: string) => {
-        if ((!prompt.trim() && !optionalImageBase64) || !modelId) {
+      async (
+        modelId: string,
+        prompt: string,
+        sourceSetName: string,
+        maxNLogits: number,
+        desiredLogitProb: number,
+        messages: GraphChatMessage[] | null,
+        imageBase64: string | undefined,
+      ) => {
+        const hasMessages = !!messages && messages.length > 0;
+        if ((!prompt.trim() && !hasMessages) || !modelId) {
           setGraphTokenizeResponse(null);
           setEstimatedTime(null);
+          setTokenizeError(null);
           setIsTokenizing(false);
           return;
         }
         try {
           setIsTokenizing(true);
-          console.log(`tokenizing: ${prompt}`);
-          console.log(
-            'request: ',
-            JSON.stringify({
-              modelId,
-              prompt,
-              sourceSetName,
-              maxNLogits,
-              desiredLogitProb,
-            }),
-          );
+          setTokenizeError(null);
           const response = await fetch('/api/graph/tokenize', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               modelId,
-              prompt,
+              // Instruct models send structured messages (server templates);
+              // base models send the raw prompt string.
+              ...(hasMessages ? { messages } : { prompt }),
               sourceSetName,
               maxNLogits,
               desiredLogitProb,
-              imageBase64: optionalImageBase64,
+              ...(imageBase64 ? { imageBase64 } : {}),
             }),
           });
           if (!response.ok) {
-            console.log('response not ok');
-            const errorData = await response.json();
-            console.log('errorData: ', errorData);
-            throw new Error(errorData.message || 'Failed to tokenize prompt');
-          }
-          if (prompt.endsWith(' ')) {
-            setEndsWithSpace(true);
-          } else {
-            setEndsWithSpace(false);
+            let errorMessage = `Tokenization failed (HTTP ${response.status})`;
+            try {
+              const errorData = await response.json();
+              errorMessage = errorData.message || errorData.error || errorMessage;
+              if (errorData.details) {
+                errorMessage += `: ${Array.isArray(errorData.details) ? errorData.details.join(', ') : errorData.details}`;
+              }
+            } catch {
+              const text = await response.text().catch(() => '');
+              if (text) errorMessage += `: ${text.slice(0, 200)}`;
+            }
+            throw new Error(errorMessage);
           }
           const data = (await response.json()) as GraphTokenizeResponse;
+          // Use the server-rendered prompt for the trailing-space check (for
+          // instruct models the frontend no longer has the rendered string).
+          setEndsWithSpace((data.prompt ?? prompt).endsWith(' '));
           setGraphTokenizeResponse(data);
-          if (data.input_tokens) {
+          if (data.input_tokens && imageBase64) {
+            // Image graphs are bounded by the server's feature-node cap, not the prompt length.
+            setEstimatedTime(IMAGE_GRAPH_ESTIMATED_SECONDS);
+          } else if (data.input_tokens) {
             setEstimatedTime(
-              getEstimatedTimeFromNumTokens(data.input_tokens.length, GRAPH_INSTRUCT_GEMMA_3.includes(modelId)),
+              getEstimatedTimeFromNumTokens(
+                data.input_tokens.length,
+                SLOWER_MODELS.includes(modelId),
+                LORSA_MODELS.includes(modelId),
+              ),
             );
           } else {
             setEstimatedTime(null);
@@ -360,6 +392,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
           console.error('Tokenization error:', e);
           setGraphTokenizeResponse(null);
           setEstimatedTime(null);
+          setTokenizeError(e instanceof Error ? e.message : 'An unknown error occurred during tokenization.');
         } finally {
           setIsTokenizing(false);
         }
@@ -415,12 +448,19 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
     url.searchParams.delete('generate');
     window.history.replaceState({}, '', url.toString());
 
+    // Instruct models send structured chat turns; the graph server renders the
+    // prompt string via the model's real chat template. `values.prompt` is a
+    // plain-text mirror kept only for validation and is ignored server-side.
+    const submitMessages = messagesToSend(values.modelId, chatPrompts);
+
     try {
       const response = await fetch('/api/graph/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...values,
+          ...(submitMessages ? { messages: submitMessages } : {}),
+          ...(image ? { imageBase64: image } : {}),
         }),
       });
 
@@ -429,9 +469,8 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
         if (response.status === 429) {
           throw new Error('Rate limit exceeded. Users are limited to 10 graphs per hour - please try again later.');
         }
-        if (responseData.error === RUNPOD_BUSY_ERROR) {
-          // TODO special limit display
-          throw new Error('Oops - looks like we are at capacity right now. Please try again in a minute!');
+        if (response.status === 503) {
+          throw new Error(AT_CAPACITY_ERROR);
         }
         throw new Error(responseData.message || responseData.error || 'Failed to generate graph.');
       }
@@ -439,7 +478,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
       setGenerationResult(responseData as GenerateGraphResponse);
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : 'An unknown error occurred.';
-      if (e instanceof Error && e.message === RUNPOD_BUSY_ERROR) {
+      if (e instanceof Error && e.message === AT_CAPACITY_ERROR) {
         setError(
           <>
             Oops - looks like we are at capacity right now, please try again in a minute. You can also go to{' '}
@@ -472,9 +511,10 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
       if (!generationResult) {
         setGraphTokenizeResponse(null);
         setChatPrompts([]);
+        setImage(undefined);
         setEstimatedTime(null);
         setError(null);
-        clearImage();
+        setTokenizeError(null);
         if (formikRef.current) {
           formikRef.current.resetForm();
         }
@@ -482,6 +522,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
     } else if (generationResult) {
       setGenerationResult(null);
       setError(null);
+      setTokenizeError(null);
       if (formikRef.current) {
         formikRef.current.resetForm();
       }
@@ -489,62 +530,20 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
     setIsGenerateGraphModalOpen(open);
   };
 
-  // Convert chat prompts to model-specific formatted string and update values.prompt
+  // Mirror the chat turns into the hidden Formik `prompt` field as a PLAIN
+  // concatenation of message contents (no chat-template tokens). This only
+  // satisfies the required/char-length validation and gives a stable value for
+  // the tokenize observer to react to — the actual chat template is rendered
+  // server-side from the structured `messages` we send, so this string is
+  // ignored by the backend.
+  //
+  // Only chat mode owns the field. On a base model it IS the visible textarea,
+  // so mirroring an empty turn list into it would wipe whatever seeded it —
+  // which is what Remix does, moments before the parse resolves with no turns.
   useEffect(() => {
-    if (chatPrompts.length === 0) {
-      if (formikRef.current) {
-        formikRef.current.setFieldValue('prompt', '');
-      }
-      return;
-    }
-
-    const formatChatToQwen3 = (messages: ChatMessage[]): string => {
-      let formatted = '';
-      for (let i = 0; i < messages.length; i += 1) {
-        const message = messages[i];
-        const isLast = i === messages.length - 1;
-
-        if (message.role === 'system') {
-          formatted += `<|im_start|>system\n${message.content}${isLast ? '' : '<|im_end|>\n'}`;
-        } else if (message.role === 'user') {
-          formatted += `<|im_start|>user\n${message.content}${isLast ? '' : '<|im_end|>\n'}`;
-        } else if (message.role === 'assistant') {
-          formatted += `<|im_start|>assistant\n${message.content}${isLast ? '' : '<|im_end|>\n'}`;
-        }
-      }
-      return formatted;
-    };
-
-    // Gemma 3 format: <bos><start_of_turn>user\n{content}<end_of_turn>\n<start_of_turn>model\n{content}
-    // Note: Gemma 3 does NOT have system prompts, uses "model" instead of "assistant"
-    const formatChatToGemma3 = (messages: ChatMessage[]): string => {
-      // no need to start with BOS, the backend adds it automatically
-      let formatted = '';
-      for (let i = 0; i < messages.length; i += 1) {
-        const message = messages[i];
-        const isLast = i === messages.length - 1;
-
-        if (message.role === 'user') {
-          formatted += `<start_of_turn>user\n${message.content}${isLast ? '' : '<end_of_turn>\n'}`;
-        } else if (message.role === 'assistant') {
-          // Gemma 3 uses "model" for assistant messages
-          formatted += `<start_of_turn>model\n${message.content}${isLast ? '' : '<end_of_turn>\n'}`;
-        }
-      }
-      return formatted;
-    };
-
-    const currentModelId = formikRef.current?.values.modelId || '';
-    let formattedPrompt = '';
-    if (GRAPH_INSTRUCT_QWEN.includes(currentModelId)) {
-      formattedPrompt = formatChatToQwen3(chatPrompts);
-    } else if (GRAPH_INSTRUCT_GEMMA_3.includes(currentModelId)) {
-      formattedPrompt = formatChatToGemma3(chatPrompts);
-    }
-
-    if (formikRef.current) {
-      formikRef.current.setFieldValue('prompt', formattedPrompt);
-    }
+    if (!formikRef.current || !isInstructModel(formikRef.current.values.modelId)) return;
+    const plain = chatPrompts.length === 0 ? '' : chatPrompts.map((m) => m.content).join('\n');
+    formikRef.current.setFieldValue('prompt', plain);
   }, [chatPrompts]);
 
   return (
@@ -597,7 +596,9 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                   sourceSetName={values.sourceSetName}
                   maxNLogits={values.maxNLogits}
                   desiredLogitProb={values.desiredLogitProb}
-                  imageBase64={values.imageBase64}
+                  messages={messagesToSend(values.modelId, chatPrompts)}
+                  image={imageInputSupported ? image : undefined}
+                  paused={awaitingPromptParse}
                   debouncedTokenize={debouncedTokenize}
                 />
 
@@ -614,6 +615,9 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                               value={values.modelId}
                               onValueChange={(value: string) => {
                                 setFieldValue('modelId', value);
+                                setFieldValue('nodeThreshold', getNodeThresholdDefault(value));
+                                setFieldValue('edgeThreshold', getEdgeThresholdDefault(value));
+                                setFieldValue('maxFeatureNodes', getMaxFeatureNodesDefault(value));
                                 setTimeout(() => {
                                   setFieldValue('sourceSetName', getHasGraphsSourceSetsForModelId(value)[0].name);
                                 }, 100);
@@ -675,7 +679,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                             >
                               <RadixSelect.Trigger
                                 id="sourceSetName"
-                                className="mt-1 flex w-full items-center justify-between rounded-md border border-slate-300 px-2 py-2 text-[11px] text-slate-500 placeholder-slate-400 shadow-sm focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                className="mt-1 flex w-full items-center justify-between rounded-md border border-slate-300 px-2 py-2 text-[10px] text-slate-500 placeholder-slate-400 shadow-sm focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 <RadixSelect.Value
                                   placeholder={<span className="text-red-500">Select a source set</span>}
@@ -855,16 +859,16 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                     onBlur={handleBlur}
                                     disabled={isGenerating}
                                     className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
-                                    min={GRAPH_MAXFEATURENODES_MIN}
-                                    max={GRAPH_MAXFEATURENODES_MAX}
+                                    min={getMaxFeatureNodesMin(values.modelId)}
+                                    max={getMaxFeatureNodesMax(values.modelId)}
                                     step={1}
                                   />
                                   <RadixSlider.Root
                                     name="maxFeatureNodes"
                                     value={[values.maxFeatureNodes]}
                                     onValueChange={(newVal: number[]) => setFieldValue('maxFeatureNodes', newVal[0])}
-                                    min={GRAPH_MAXFEATURENODES_MIN}
-                                    max={GRAPH_MAXFEATURENODES_MAX}
+                                    min={getMaxFeatureNodesMin(values.modelId)}
+                                    max={getMaxFeatureNodesMax(values.modelId)}
                                     disabled={isGenerating}
                                     step={500}
                                     className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
@@ -878,49 +882,6 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                 {errors.maxFeatureNodes && touched.maxFeatureNodes && (
                                   <p className="mt-1 text-xs text-red-500">{errors.maxFeatureNodes}</p>
                                 )}
-                              </div>
-
-                              {/* Top K Per Position (mimics inference search top-K filter) */}
-                              <div>
-                                <Label
-                                  htmlFor="topKPerPosition"
-                                  className="h-6 w-32 border-slate-300 px-0 text-left text-slate-500 md:text-[11px]"
-                                >
-                                  Top K Per Token
-                                </Label>
-                                <div className="mt-0.5 flex items-center space-x-2">
-                                  <Input
-                                    id="topKPerPosition"
-                                    name="topKPerPosition"
-                                    type="number"
-                                    value={values.topKPerPosition ?? 0}
-                                    onChange={handleChange}
-                                    onBlur={handleBlur}
-                                    disabled={isGenerating}
-                                    className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
-                                    min={0}
-                                    max={500}
-                                    step={1}
-                                  />
-                                  <RadixSlider.Root
-                                    name="topKPerPosition"
-                                    value={[values.topKPerPosition ?? 0]}
-                                    onValueChange={(newVal: number[]) => setFieldValue('topKPerPosition', newVal[0])}
-                                    min={0}
-                                    max={100}
-                                    disabled={isGenerating}
-                                    step={1}
-                                    className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
-                                  >
-                                    <RadixSlider.Track className="relative h-1.5 w-full flex-grow overflow-hidden rounded-full bg-slate-200">
-                                      <RadixSlider.Range className="absolute h-full rounded-full bg-sky-600" />
-                                    </RadixSlider.Track>
-                                    <RadixSlider.Thumb className="block h-4 w-4 rounded-full border-2 border-sky-600 bg-white shadow transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-50" />
-                                  </RadixSlider.Root>
-                                </div>
-                                <p className="mt-1 text-[10px] text-slate-400">
-                                  Keep only top-K most-active features per token (0 = no filter, like inference search top-K).
-                                </p>
                               </div>
                             </div>
                           </div>
@@ -949,16 +910,16 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                     onBlur={handleBlur}
                                     disabled={isGenerating}
                                     className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
-                                    min={GRAPH_NODETHRESHOLD_MIN}
-                                    max={GRAPH_NODETHRESHOLD_MAX}
+                                    min={getNodeThresholdMin(values.modelId)}
+                                    max={getNodeThresholdMax(values.modelId)}
                                     step={0.01}
                                   />
                                   <RadixSlider.Root
                                     name="nodeThreshold"
                                     value={[values.nodeThreshold]}
                                     onValueChange={(newVal: number[]) => setFieldValue('nodeThreshold', newVal[0])}
-                                    min={GRAPH_NODETHRESHOLD_MIN}
-                                    max={GRAPH_NODETHRESHOLD_MAX}
+                                    min={getNodeThresholdMin(values.modelId)}
+                                    max={getNodeThresholdMax(values.modelId)}
                                     disabled={isGenerating}
                                     step={0.01}
                                     className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
@@ -990,16 +951,16 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                     onBlur={handleBlur}
                                     disabled={isGenerating}
                                     className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
-                                    min={GRAPH_EDGETHRESHOLD_MIN}
-                                    max={GRAPH_EDGETHRESHOLD_MAX}
+                                    min={getEdgeThresholdMin(values.modelId)}
+                                    max={getEdgeThresholdMax(values.modelId)}
                                     step={0.01}
                                   />
                                   <RadixSlider.Root
                                     name="edgeThreshold"
                                     value={[values.edgeThreshold]}
                                     onValueChange={(newVal: number[]) => setFieldValue('edgeThreshold', newVal[0])}
-                                    min={GRAPH_EDGETHRESHOLD_MIN}
-                                    max={GRAPH_EDGETHRESHOLD_MAX}
+                                    min={getEdgeThresholdMin(values.modelId)}
+                                    max={getEdgeThresholdMax(values.modelId)}
                                     disabled={isGenerating}
                                     step={0.01}
                                     className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
@@ -1016,9 +977,108 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                               </div>
                             </div>
                           </div>
+
+                          {/* QK Tracing Settings Group (Lorsa models only) */}
+                          {LORSA_MODELS.includes(values.modelId) && (
+                            <div className="space-y-0 pb-3 pt-0">
+                              <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                  <Label
+                                    htmlFor="qkTopFraction"
+                                    className="h-6 w-12 border-slate-300 px-0 text-left text-slate-500 md:text-[11px]"
+                                  >
+                                    QK Top Fraction
+                                  </Label>
+                                  <div className="mt-0.5 flex items-center space-x-2">
+                                    <Input
+                                      id="qkTopFraction"
+                                      name="qkTopFraction"
+                                      type="number"
+                                      value={values.qkTopFraction}
+                                      onChange={handleChange}
+                                      onBlur={handleBlur}
+                                      disabled={isGenerating}
+                                      className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
+                                      min={GRAPH_QKTOPFRACTION_MIN}
+                                      max={GRAPH_QKTOPFRACTION_MAX}
+                                      step={0.05}
+                                    />
+                                    <RadixSlider.Root
+                                      name="qkTopFraction"
+                                      value={[values.qkTopFraction]}
+                                      onValueChange={(newVal: number[]) => setFieldValue('qkTopFraction', newVal[0])}
+                                      min={GRAPH_QKTOPFRACTION_MIN}
+                                      max={GRAPH_QKTOPFRACTION_MAX}
+                                      disabled={isGenerating}
+                                      step={0.05}
+                                      className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
+                                    >
+                                      <RadixSlider.Track className="relative h-1.5 w-full flex-grow overflow-hidden rounded-full bg-slate-200">
+                                        <RadixSlider.Range className="absolute h-full rounded-full bg-sky-600" />
+                                      </RadixSlider.Track>
+                                      <RadixSlider.Thumb className="block h-4 w-4 rounded-full border-2 border-sky-600 bg-white shadow transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-50" />
+                                    </RadixSlider.Root>
+                                  </div>
+                                  {errors.qkTopFraction && touched.qkTopFraction && (
+                                    <p className="mt-1 text-xs text-red-500">{errors.qkTopFraction}</p>
+                                  )}
+                                </div>
+                                <div>
+                                  <Label
+                                    htmlFor="qkTopk"
+                                    className="h-6 w-12 border-slate-300 px-0 text-left text-slate-500 md:text-[11px]"
+                                  >
+                                    QK Top K
+                                  </Label>
+                                  <div className="mt-0.5 flex items-center space-x-2">
+                                    <Input
+                                      id="qkTopk"
+                                      name="qkTopk"
+                                      type="number"
+                                      value={values.qkTopk}
+                                      onChange={handleChange}
+                                      onBlur={handleBlur}
+                                      disabled={isGenerating}
+                                      className="h-6 w-12 border-slate-300 px-0 text-center text-slate-600 md:text-[11px]"
+                                      min={GRAPH_QKTOPK_MIN}
+                                      max={GRAPH_QKTOPK_MAX}
+                                      step={1}
+                                    />
+                                    <RadixSlider.Root
+                                      name="qkTopk"
+                                      value={[values.qkTopk]}
+                                      onValueChange={(newVal: number[]) => setFieldValue('qkTopk', newVal[0])}
+                                      min={GRAPH_QKTOPK_MIN}
+                                      max={GRAPH_QKTOPK_MAX}
+                                      disabled={isGenerating}
+                                      step={1}
+                                      className="relative flex h-4 w-full flex-1 touch-none select-none items-center"
+                                    >
+                                      <RadixSlider.Track className="relative h-1.5 w-full flex-grow overflow-hidden rounded-full bg-slate-200">
+                                        <RadixSlider.Range className="absolute h-full rounded-full bg-sky-600" />
+                                      </RadixSlider.Track>
+                                      <RadixSlider.Thumb className="block h-4 w-4 rounded-full border-2 border-sky-600 bg-white shadow transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-50" />
+                                    </RadixSlider.Root>
+                                  </div>
+                                  {errors.qkTopk && touched.qkTopk && (
+                                    <p className="mt-1 text-xs text-red-500">{errors.qkTopk}</p>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
+                      {imageInputSupported && (
+                        <div className="mb-3 flex flex-row items-center gap-x-3">
+                          <ImageInput image={image} onChange={setImage} disabled={isGenerating} />
+                          <p className="text-[11.5px] text-slate-500">
+                            Optional image, shown to the model ahead of your text. Each image patch becomes an input of
+                            the graph. Image graphs take a few minutes and trace fewer feature nodes.
+                          </p>
+                        </div>
+                      )}
                       <div>
                         {GRAPH_INSTRUCT_QWEN.includes(values.modelId) ? (
                           <>
@@ -1139,7 +1199,6 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                     className="h-5 w-5 min-w-5 self-start px-0 text-xs"
                                     disabled={index !== chatPrompts.length - 1 || isGenerating}
                                     onClick={() => {
-                                      // eslint-disable-next-line
                                       setChatPrompts(chatPrompts.filter((_, i) => i !== index));
                                     }}
                                   >
@@ -1220,45 +1279,6 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                               onBlur={handleBlur}
                               type="hidden"
                             />
-                            {/* VLM change: image upload */}
-                            <div className="mb-2 mt-2 flex flex-row items-center gap-x-2">
-                              <input
-                                ref={imageInputRef}
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={handleImageUpload}
-                              />
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => imageInputRef.current?.click()}
-                                disabled={isGenerating}
-                                className="flex h-8 items-center gap-x-1 px-2 text-[11px]"
-                              >
-                                {imageBase64 ? 'Change Image' : 'Add Image'}
-                              </Button>
-                              {imagePreviewUrl && (
-                                <div className="flex flex-row items-center gap-x-2">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img src={imagePreviewUrl} alt="uploaded" className="h-8 w-8 rounded object-cover" />
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={clearImage}
-                                    disabled={isGenerating}
-                                    className="h-8 px-2 text-[11px] text-red-500 hover:text-red-700"
-                                  >
-                                    Remove
-                                  </Button>
-                                  <span className="text-[10px] text-slate-500">
-                                    Adds {VLM_IMAGE_SEQ_LENGTH} patch tokens
-                                  </span>
-                                </div>
-                              )}
-                            </div>
                             <div className="mb-3 mt-2 flex flex-col gap-y-1">
                               {chatPrompts.map((prompt, index) => (
                                 <div
@@ -1295,7 +1315,6 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                                     className="h-5 w-5 min-w-5 self-start px-0 text-xs"
                                     disabled={index !== chatPrompts.length - 1 || isGenerating}
                                     onClick={() => {
-                                      // eslint-disable-next-line
                                       setChatPrompts(chatPrompts.filter((_, i) => i !== index));
                                     }}
                                   >
@@ -1374,7 +1393,13 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                       </div>
                     </div>
                     <div className="flex-1">
-                      {isTokenizing ? (
+                      {tokenizeError && (
+                        <div className="mb-2 mt-1.5 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-600">
+                          <span className="font-medium">Tokenization error: </span>
+                          {tokenizeError}
+                        </div>
+                      )}
+                      {isTokenizing || awaitingPromptParse ? (
                         <div className="mt-1.5 flex w-full flex-row items-center justify-start gap-x-0.5 pb-2 text-xs text-sky-700">
                           <LoadingSquare className="mr-1 h-5 w-5" size={20} />
                           <div className="flex items-center justify-start">Tokenizing...</div>
@@ -1383,62 +1408,41 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                         <div className="flex flex-col">
                           <div className="forceShowScrollBar mx-0 mb-2 mt-1 max-h-full flex-1 overflow-y-scroll text-xs text-slate-500">
                             <div className="text-[8px] font-medium uppercase text-slate-500">
-                              {graphTokenizeResponse.input_tokens.length} TOKENS
+                              {textTokenCount(graphTokenizeResponse.input_tokens)} TOKENS
+                              {numImagePatches > 0 && ` + ${numImagePatches} IMAGE PATCHES`}
                             </div>
                             <div className="">
                               {(() => {
-                                // VLM: collapse runs of <image_soft_token> into a single chip.
-                                const IMG_PLACEHOLDER = '<image_soft_token>';
-                                type Entry = { token: string; runLength: number };
-                                const collapsed: Entry[] = [];
-                                let _i = 0;
-                                while (_i < graphTokenizeResponse.input_tokens.length) {
-                                  const _t = graphTokenizeResponse.input_tokens[_i];
-                                  if (_t === IMG_PLACEHOLDER) {
-                                    let _n = 0;
-                                    while (
-                                      _i + _n < graphTokenizeResponse.input_tokens.length &&
-                                      graphTokenizeResponse.input_tokens[_i + _n] === IMG_PLACEHOLDER
-                                    ) {
-                                      _n += 1;
-                                    }
-                                    collapsed.push({ token: IMG_PLACEHOLDER, runLength: _n });
-                                    _i += _n;
-                                  } else {
-                                    collapsed.push({ token: _t, runLength: 1 });
-                                    _i += 1;
-                                  }
-                                }
+                                // An image's patches show as one chip.
+                                const tokenGroups: ReturnType<typeof tokenChips>[] = [];
+                                let currentGroup: ReturnType<typeof tokenChips> = [];
 
-                                const tokenGroups: Entry[][] = [];
-                                let currentGroup: Entry[] = [];
-                                collapsed.forEach((entry) => {
-                                  currentGroup.push(entry);
-                                  if (/\n/.test(entry.token)) {
+                                tokenChips(graphTokenizeResponse.input_tokens).forEach((chip) => {
+                                  currentGroup.push(chip);
+                                  if (/\n/.test(chip.token)) {
                                     tokenGroups.push(currentGroup);
                                     currentGroup = [];
                                   }
                                 });
-                                if (currentGroup.length > 0) tokenGroups.push(currentGroup);
+
+                                if (currentGroup.length > 0) {
+                                  tokenGroups.push(currentGroup);
+                                }
 
                                 return tokenGroups.map((group, groupIdx) => (
                                   <div key={groupIdx} className="flex flex-wrap">
-                                    {group.map((entry, idx) => {
-                                      const isImageRun = entry.token === IMG_PLACEHOLDER;
-                                      return (
-                                        <span
-                                          key={`${entry.token}-${groupIdx}-${idx}`}
-                                          className={`mx-0.5 my-0.5 rounded px-[5px] py-[1px] font-mono text-[10px] ${
-                                            isImageRun ? 'bg-sky-100 text-sky-700' : 'bg-slate-200 text-slate-700'
-                                          }`}
-                                          title={isImageRun ? `${entry.runLength} image patch tokens` : undefined}
-                                        >
-                                          {isImageRun
-                                            ? `<image_tokens × ${entry.runLength}>`
-                                            : entry.token.toString().replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
-                                        </span>
-                                      );
-                                    })}
+                                    {group.map((chip, idx) => (
+                                      <span
+                                        key={`${chip.token}-${groupIdx}-${idx}`}
+                                        className={`mx-0.5 my-0.5 rounded px-[5px] py-[1px] font-mono text-[10px] ${
+                                          chip.imagePatches > 0
+                                            ? 'bg-sky-100 text-sky-700'
+                                            : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        {chipLabel(chip).replaceAll(' ', '\u00A0').replaceAll('\n', '↵')}
+                                      </span>
+                                    ))}
                                     {/\n/.test(group[group.length - 1].token) && <br />}
                                   </div>
                                 ));
@@ -1505,12 +1509,14 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                       {errors.prompt && touched.prompt && <p className="mt-1 text-xs text-red-500">{errors.prompt}</p>}
                       {graphTokenizeResponse &&
                         !isTokenizing &&
-                        graphTokenizeResponse.input_tokens.length > GRAPH_MAX_TOKENS && (
+                        textTokenCount(graphTokenizeResponse.input_tokens) >
+                          (LORSA_MODELS.includes(values.modelId) ? LORSA_MAX_TOKENS : GRAPH_MAX_TOKENS) && (
                           <p className="mt-1 text-xs text-red-500">
-                            Prompt exceeds maximum token limit of {GRAPH_MAX_TOKENS}.
+                            Prompt exceeds maximum token limit of{' '}
+                            {LORSA_MODELS.includes(values.modelId) ? LORSA_MAX_TOKENS : GRAPH_MAX_TOKENS}.
                           </p>
                         )}
-                      {isInstructAndDoesntStartWithSpecialToken(values.modelId, values.prompt) && (
+                      {isInstructModel(values.modelId) && chatPrompts.length === 0 && !awaitingPromptParse && (
                         <div className="mb-1.5 mt-0 text-xs text-amber-600">
                           {GRAPH_INSTRUCT_QWEN.includes(values.modelId) ? (
                             <>Click &quot;+ System&quot; or &quot;+ User&quot; to start creating a chat.</>
@@ -1562,6 +1568,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                             setGraphTokenizeResponse(null);
                             setEstimatedTime(null);
                             setError(null);
+                            setTokenizeError(null);
                             setChatPrompts([]);
                           }
                         }}
@@ -1579,7 +1586,8 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                           !dirty ||
                           Object.keys(errors).length > 0 ||
                           (graphTokenizeResponse !== null &&
-                            graphTokenizeResponse.input_tokens.length > GRAPH_MAX_TOKENS)
+                            textTokenCount(graphTokenizeResponse.input_tokens) >
+                              (LORSA_MODELS.includes(values.modelId) ? LORSA_MAX_TOKENS : GRAPH_MAX_TOKENS))
                         }
                         className="w-full text-xs sm:w-auto"
                       >
@@ -1632,6 +1640,7 @@ export default function GenerateGraphModal({ showGenerateModal }: { showGenerate
                   setGraphTokenizeResponse(null);
                   setEstimatedTime(null);
                   setError(null);
+                  setTokenizeError(null);
                   setChatPrompts([]);
                 }}
                 disabled={isGenerating}

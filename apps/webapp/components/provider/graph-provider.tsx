@@ -21,8 +21,10 @@ import {
   parseGraphClerps,
   parseGraphSupernodes,
 } from '@/app/[modelId]/graph/utils';
+import { IS_LOCALHOST } from '@/lib/env';
 import {
   ActivationWithPartialRelations,
+  GraphMetadataSubgraphPartialWithRelations,
   GraphMetadataSubgraphWithPartialRelations,
   GraphMetadataWithPartialRelations,
   NeuronWithPartialRelations,
@@ -160,7 +162,7 @@ export function GraphProvider({
   initialModelIdToMetadataGraphsMap?: ModelToGraphMetadatasMap;
   initialModel?: string;
   initialSourceSetName?: string;
-  initialMetadataGraph?: GraphMetadata;
+  initialMetadataGraph?: GraphMetadataWithPartialRelations;
   initialPinnedIds?: string;
   initialSupernodes?: string[][];
   initialClerps?: string[][];
@@ -184,7 +186,7 @@ export function GraphProvider({
         ? Object.keys(initialModelIdToMetadataGraphsMap)[0]
         : ''),
   );
-  const [selectedMetadataGraph, setSelectedMetadataGraph] = useState<GraphMetadata | null>(
+  const [selectedMetadataGraph, setSelectedMetadataGraph] = useState<GraphMetadataWithPartialRelations | null>(
     initialMetadataGraph ||
       (selectedModelId && initialModelIdToMetadataGraphsMap[selectedModelId]?.length > 0
         ? initialModelIdToMetadataGraphsMap[selectedModelId][0]
@@ -220,7 +222,7 @@ export function GraphProvider({
     hoveredCtxIdx: null,
     clickedCtxIdx: null,
     linkType: 'both',
-    isShowAllLinks: '1',
+    isShowAllLinks: '',
     isSyncEnabled: '',
     subgraph: null,
     isEditMode: 1,
@@ -284,11 +286,16 @@ export function GraphProvider({
 
   const makeTooltipText = (node: CLTGraphNode) => {
     const label = getNodeSupernodeAndOverrideLabel(node);
-    return `${label.length === 0 ? 'Unlabeled' : getOverrideClerpForNode(node)} <br/> ${node.layer === 'E' ? 'Emb' : node.layer === 'Lgt' ? 'Logit' : `${node.isSuperNode ? '' : `Layer ${node.layer}`}`}`;
+    const explanationLine = label.length === 0 ? '[Unlabeled]' : getOverrideClerpForNode(node);
+    const lorsaLine = node.feature_type === 'lorsa' ? '▲ Attn/Lorsa Node' : '';
+    const layerLine =
+      node.layer === 'E' ? 'Emb' : node.layer === 'Lgt' ? 'Logit' : `${node.isSuperNode ? '' : `Layer ${node.layer}`}`;
+    return [explanationLine, lorsaLine, layerLine].filter((l) => l && l.length > 0).join(' <br/> ');
   };
 
   const getFilterGraphTypeForCurrentUser = (graph: GraphMetadata) => {
-    if (session.data?.user?.id === graph.userId || !graph.userId) {
+    // Locally, graphs generated signed out (no user) are the developer's own.
+    if (session.data?.user?.id === graph.userId || (IS_LOCALHOST && !graph.userId)) {
       return FilterGraphType.Mine;
     }
     if (graph.isFeatured) {
@@ -407,27 +414,70 @@ export function GraphProvider({
     return visStateToReturn;
   }
 
+  // Copy a saved subgraph's pins, supernodes, clerps and thresholds onto a vis state.
+  function applySubgraphToVisState(
+    baseVisState: CltVisState,
+    subgraph: GraphMetadataSubgraphPartialWithRelations,
+  ): CltVisState {
+    return {
+      ...baseVisState,
+      clerps: parseGraphClerps(JSON.stringify(subgraph.clerps ?? [])),
+      pinnedIds: subgraph.pinnedIds ?? [],
+      subgraph: {
+        supernodes: parseGraphSupernodes(JSON.stringify(subgraph.supernodes ?? [])),
+        sticky: true,
+        dagrefy: true,
+        activeGrouping: {
+          isActive: false,
+          selectedNodeIds: new Set(),
+        },
+      },
+      pruningThreshold: subgraph.pruningThreshold || baseVisState.pruningThreshold,
+      densityThreshold: subgraph.densityThreshold || baseVisState.densityThreshold,
+    };
+  }
+
+  // The featured solution is the default subgraph for a graph. The server includes
+  // only the newest one in the metadata.
+  function getFeaturedSolution(
+    metadataGraph: GraphMetadataWithPartialRelations | null,
+  ): GraphMetadataSubgraphPartialWithRelations | undefined {
+    return metadataGraph?.subgraphs?.find((sg) => sg.isFeaturedSolution);
+  }
+
   function resetSelectedGraphToBlankVisState() {
     // default vis state is either saved qParams or blank
     setVisStateInternal(blankVisState);
   }
 
   function resetSelectedGraphToDefaultVisState() {
-    // default vis state is either saved qParams or blank
+    // default vis state is the featured solution, else saved qParams, else blank
     if (selectedGraph) {
-      setVisStateInternal(getGraphDefaultVisState(selectedGraph));
+      const featuredSolution = getFeaturedSolution(selectedMetadataGraph);
+      const defaultVisState = getGraphDefaultVisState(selectedGraph);
+      setVisStateInternal(
+        featuredSolution ? applySubgraphToVisState(defaultVisState, featuredSolution) : defaultVisState,
+      );
     }
   }
 
   useEffect(() => {
     if (selectedGraph) {
-      const visStateToSet = getGraphDefaultVisState(selectedGraph);
+      let visStateToSet = getGraphDefaultVisState(selectedGraph);
+      const featuredSolution = getFeaturedSolution(selectedMetadataGraph);
 
       if (!hasAppliedInitialOverrides.current) {
         console.log('applying initial overrides');
         // apply overrides with each state value from initial values
         // only do this one time (first load from url)
         // we don't want to reapply these values when we switch graphs
+        // subgraph state in the url wins over the featured solution
+        const hasUrlSubgraphState = !!(initialPinnedIds || initialSupernodes || initialClerps);
+        const defaultSolution = hasUrlSubgraphState ? undefined : featuredSolution;
+
+        if (defaultSolution) {
+          visStateToSet = applySubgraphToVisState(visStateToSet, defaultSolution);
+        }
 
         // override pinnedIds
         if (initialPinnedIds) {
@@ -462,11 +512,14 @@ export function GraphProvider({
 
         if (initialDensityThreshold !== undefined) {
           visStateToSet.densityThreshold = initialDensityThreshold;
-        } else {
+        } else if (!defaultSolution?.densityThreshold) {
           visStateToSet.densityThreshold = DEFAULT_DENSITY_THRESHOLD;
         }
 
         hasAppliedInitialOverrides.current = true;
+      } else if (featuredSolution) {
+        // graph was switched in the ui: show its featured solution
+        visStateToSet = applySubgraphToVisState(visStateToSet, featuredSolution);
       } else {
         console.log('not applying initial overrides');
       }
@@ -527,22 +580,7 @@ export function GraphProvider({
   }, []);
 
   const loadSubgraph = (subgraph: GraphMetadataSubgraphWithPartialRelations) => {
-    setVisStateInternal(() => ({
-      ...blankVisState,
-      clerps: parseGraphClerps(JSON.stringify(subgraph.clerps)),
-      pinnedIds: subgraph.pinnedIds,
-      subgraph: {
-        supernodes: parseGraphSupernodes(JSON.stringify(subgraph.supernodes)),
-        sticky: true,
-        dagrefy: true,
-        activeGrouping: {
-          isActive: false,
-          selectedNodeIds: new Set(),
-        },
-      },
-      pruningThreshold: subgraph.pruningThreshold || undefined,
-      densityThreshold: subgraph.densityThreshold || undefined,
-    }));
+    setVisStateInternal(() => applySubgraphToVisState(blankVisState, subgraph));
   };
 
   async function fetchAnthropicFeatureDetail(
@@ -607,14 +645,8 @@ export function GraphProvider({
       throw new Error(`Graph not found for ${graphSlug}`);
     }
 
-    // Rewrite docker-internal MinIO hostname to a browser-reachable URL for local dev.
-    // Override via NEXT_PUBLIC_MINIO_BROWSER_URL (e.g. http://borges:9000) when the browser
-    // runs on a different machine than the server.
-    const minioBrowserUrl = process.env.NEXT_PUBLIC_MINIO_BROWSER_URL || 'http://localhost:9000';
-    const browserUrl = graph.url.replace('http://neuronpedia-minio:9000', minioBrowserUrl);
-
     // First, get the file size using a HEAD request
-    const headResponse = await fetch(browserUrl, { method: 'HEAD', signal: abortSignal });
+    const headResponse = await fetch(graph.url, { method: 'HEAD', signal: abortSignal });
     const contentLength = headResponse.headers.get('content-length');
     const fileSizeInMB = contentLength ? (parseInt(contentLength, 10) / (1024 * 1024)).toFixed(2) : 'unknown';
 
@@ -624,7 +656,7 @@ export function GraphProvider({
       throw new Error('Request cancelled before main graph fetch');
     }
 
-    const response = await fetch(browserUrl, { signal: abortSignal });
+    const response = await fetch(graph.url, { signal: abortSignal });
 
     if (!response.ok) {
       throw new Error(`Failed to fetch graph data for ${graphSlug}`);
@@ -663,25 +695,25 @@ export function GraphProvider({
     };
 
     const isCantor = data.metadata.schema_version === 1 || data.metadata.feature_details?.neuronpedia_source_set;
-    // if it specifies source_set, then it's cantor
     if (isCantor) {
       const model = data.metadata.scan;
       const sourceSet = data.metadata.feature_details?.neuronpedia_source_set || graph.sourceSetName;
+      const lorsaSourceSet = data.metadata.feature_details?.neuronpedia_lorsa_source_set;
 
-      // make an array of features to call /api/features
-      // for neuronpedia fetches we only get the first 10 and then load more on demand
-      const features = formattedData.nodes
+      // Include QK-only contributor nodes in the feature-detail fetch so their
+      // clerp/activations render when clicked/hovered (they are never part of
+      // `nodes` / `links`, but still need `featureDetailNP` populated).
+      const allNodes: CLTGraphNode[] = [...formattedData.nodes, ...Object.values(formattedData.qk_only_nodes ?? {})];
+
+      const features = allNodes
         .filter((d) => nodeTypeHasFeatureDetail(d))
         .map((d) => {
-          let layerNum = -1;
-          let index = -1;
-
-          // convert from feature id to layer and index using cantor pairing
-          layerNum = parseInt(d.layer, 10);
-          index = getIndexFromCantorValue(d.feature);
+          const layerNum = parseInt(d.layer, 10);
+          const index = getIndexFromCantorValue(d.feature);
+          const nodeSourceSet = d.feature_type === 'lorsa' && lorsaSourceSet ? lorsaSourceSet : sourceSet;
           return {
             modelId: model,
-            layer: `${layerNum}-${sourceSet}`,
+            layer: `${layerNum}-${nodeSourceSet}`,
             index,
             maxActsToReturn: GRAPH_PREFETCH_ACTIVATIONS_COUNT,
           };
@@ -712,20 +744,20 @@ export function GraphProvider({
         batchesOfDetails.push(da);
       }
 
-      // put the details in the nodes
+      // put the details in the nodes (and in qk_only_nodes)
       const featureDetails = batchesOfDetails.flat(1);
-      formattedData.nodes.forEach((d) => {
-        // eslint-disable-next-line no-param-reassign
-        const feature = featureDetails.find(
-          (f) =>
+      allNodes.forEach((d) => {
+        const feature = featureDetails.find((f) => {
+          const nodeSourceSet = d.feature_type === 'lorsa' && lorsaSourceSet ? lorsaSourceSet : sourceSet;
+          return (
             f &&
             'index' in f &&
             f.index === getIndexFromCantorValue(d.feature).toString() &&
             'layer' in f &&
-            f.layer === `${d.layer}-${sourceSet}`,
-        );
+            f.layer === `${d.layer}-${nodeSourceSet}`
+          );
+        });
         if (feature) {
-          // eslint-disable-next-line no-param-reassign
           d.featureDetailNP = feature as NeuronWithPartialRelations;
         }
       });
@@ -777,7 +809,6 @@ export function GraphProvider({
       formattedData.nodes
         .filter((d) => nodeTypeHasFeatureDetail(d)) // sometimes there are duplicate feature numbers from embed / logits / mlp recon error, we should always filter them out
         .forEach((d) => {
-          // eslint-disable-next-line no-param-reassign
           const feature = featureDetails.find(
             (f) =>
               f &&
@@ -787,7 +818,6 @@ export function GraphProvider({
               f.layer === `${getLayerFromOldSchema0Feature(selectedModelId, d)}-${sourceSet}`,
           );
           if (feature) {
-            // eslint-disable-next-line no-param-reassign
             d.featureDetailNP = feature as NeuronWithPartialRelations;
           }
         });
@@ -810,7 +840,6 @@ export function GraphProvider({
       );
 
       formattedData.nodes.forEach((d, i) => {
-        // eslint-disable-next-line no-param-reassign
         d.featureDetail = featureDetails[i] as AnthropicFeatureDetail;
       });
     } else if (ANTHROPIC_MODELS.has(selectedModelId)) {
@@ -833,7 +862,6 @@ export function GraphProvider({
       );
 
       formattedData.nodes.forEach((d, i) => {
-        // eslint-disable-next-line no-param-reassign
         d.featureDetail = featureDetails[i] as AnthropicFeatureDetail;
       });
     }
@@ -860,7 +888,6 @@ export function GraphProvider({
       );
 
       formattedData.nodes.forEach((d, i) => {
-        // eslint-disable-next-line no-param-reassign
         d.featureDetail = featureDetails[i] as AnthropicFeatureDetail;
       });
     }
@@ -887,7 +914,6 @@ export function GraphProvider({
       );
 
       formattedData.nodes.forEach((d, i) => {
-        // eslint-disable-next-line no-param-reassign
         d.featureDetail = featureDetails[i] as AnthropicFeatureDetail;
       });
     }
@@ -973,9 +999,10 @@ export function GraphProvider({
               index: node.featureDetailNP.index,
             }),
           })
-            .then((response) => response.json())
-            .then((acts: ActivationWithPartialRelations[]) => {
-              if (node?.featureDetailNP) {
+            // A feature with no stored activations (a local stub) returns an error; keep the prefetched ones.
+            .then(async (response) => (response.ok ? response.json() : null))
+            .then((acts: ActivationWithPartialRelations[] | null) => {
+              if (node?.featureDetailNP && Array.isArray(acts)) {
                 // console.log('setting full NP feature detail', acts.length);
                 // Create a new node object with updated activations to trigger re-render
                 setNode((prevNode: CLTGraphNode | null) => {
@@ -992,7 +1019,11 @@ export function GraphProvider({
                 });
                 // add it to the selectedGraph
                 if (selectedGraph) {
-                  const matchingNode = selectedGraph.nodes.find((n) => n.nodeId === node.nodeId);
+                  const matchingNode =
+                    selectedGraph.nodes.find((n) => n.nodeId === node.nodeId) ??
+                    (selectedGraph.qk_only_nodes
+                      ? Object.values(selectedGraph.qk_only_nodes).find((n) => n.nodeId === node.nodeId)
+                      : undefined);
                   if (matchingNode && matchingNode.featureDetailNP) {
                     matchingNode.featureDetailNP.activations = acts;
                   }

@@ -1,5 +1,3 @@
-/* eslint-disable no-restricted-syntax */
-
 import { prisma } from '@/lib/db';
 import { getGlobalModels } from '@/lib/db/model';
 import { Explanation, Prisma } from '@prisma/client';
@@ -7,6 +5,7 @@ import { ExplanationPartial, ExplanationPartialWithRelations, NeuronWithPartialR
 import { PUBLIC_ACTIVATIONS_USER_IDS } from '../env';
 import { getSourceSetNameFromSource } from '../utils/source';
 import { AuthenticatedUser } from '../with-user';
+import { ensureNeuronRowForFeature } from './neuron-dashboard';
 import {
   assertUserCanAccessModelAndSource,
   assertUserCanAccessModelAndSourceSet,
@@ -357,7 +356,7 @@ export const getUmapExplanations = async (modelId: string, layers: string[], use
     );
   }
   const resultsArray = await Promise.all(promises);
-  // eslint-disable-next-line
+
   for (let i = 0; i < layers.length; i++) {
     results[layers[i]] = resultsArray[i];
   }
@@ -373,6 +372,7 @@ export const createNewExplanationWithoutScore = async (
   user: AuthenticatedUser | null = null,
 ): Promise<Explanation> => {
   await assertUserCanAccessModelAndSource(modelId, layer, user);
+  await ensureNeuronRowForFeature({ modelId, layer, index });
   const newExplanation = await prisma.explanation.create({
     data: {
       modelId,

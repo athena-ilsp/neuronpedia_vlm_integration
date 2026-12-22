@@ -1,6 +1,7 @@
 'use client';
 
 import { DEFAULT_MODELID } from '@/lib/env';
+import { compareModelIdsBySize } from '@/lib/utils/general';
 import * as Select from '@radix-ui/react-select';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { useGlobalContext } from '../provider/global-provider';
@@ -79,10 +80,17 @@ export default function ModelSelector({
                   return true;
                 })
                 .sort((a, b) => {
-                  if (a && b) {
-                    return a.localeCompare(b);
+                  if (!a || !b) {
+                    return 0;
                   }
-                  return 0;
+                  // Pin "circuitgpt-python" to the bottom; everything else stays alphabetical.
+                  if (a === 'circuitgpt-python') {
+                    return 1;
+                  }
+                  if (b === 'circuitgpt-python') {
+                    return -1;
+                  }
+                  return compareModelIdsBySize(a, b);
                 })
                 .map((mId) => (
                   <Select.Item

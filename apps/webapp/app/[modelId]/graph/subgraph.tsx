@@ -1,5 +1,3 @@
-/* eslint-disable no-param-reassign */
-
 import CustomTooltip from '@/components/custom-tooltip';
 import { useGraphModalContext } from '@/components/provider/graph-modal-provider';
 import { useGraphContext } from '@/components/provider/graph-provider';
@@ -292,7 +290,6 @@ export default function Subgraph() {
   function ungroupSupernodeWithNodeIds(memberNodeIds: string[]) {
     if (visState.subgraph) {
       const newSupernodes = visState.subgraph.supernodes.filter(
-        // eslint-disable-next-line
         ([_, ...nodeIds]) => !nodeIds.every((id) => memberNodeIds?.includes(id)),
       );
 
@@ -355,7 +352,7 @@ export default function Subgraph() {
         prevSupernodeLabel = node.ppClerp || '';
 
         // find the supernode to remove
-        // eslint-disable-next-line
+
         const supernodeToRemove = visState.subgraph?.supernodes.find(([_, ...nodeIds]) =>
           nodeIds.every((d) => node.memberNodeIds?.includes(d)),
         );
@@ -374,7 +371,6 @@ export default function Subgraph() {
 
       // remove the supernodes to remove
       let newSupernodes = visState.subgraph?.supernodes.filter(
-        // eslint-disable-next-line
         ([_, ...nodeIds]) => !supernodesToRemove.some((d) => nodeIds.every((e) => d.includes(e))),
       );
 
@@ -662,7 +658,6 @@ export default function Subgraph() {
       if (!nodeSelRef.current) return;
       nodeSelRef.current.translate((d) => [d.x, d.y]);
 
-      // eslint-disable-next-line @typescript-eslint/no-use-before-define
       renderEdges(); // Calls renderEdges which uses refs
 
       // Only update edge labels if they exist and nodes aren't dagre-positioned
@@ -688,7 +683,7 @@ export default function Subgraph() {
       const currentSgLinks = sgLinksRef.current; // Use links from ref
 
       // Adjust link source positions based on source node member count
-      // eslint-disable-next-line @typescript-eslint/no-shadow
+
       d3.nestBy(currentSgLinks, (d) => d.source).forEach((links) => {
         const sourceNode = typeof links[0].source === 'object' ? links[0].source : null;
         if (!sourceNode || !sourceNode.node) return;
@@ -706,7 +701,7 @@ export default function Subgraph() {
       });
 
       // Adjust link target positions based on target node member count
-      // eslint-disable-next-line @typescript-eslint/no-shadow
+
       d3.nestBy(currentSgLinks, (d) => d.target).forEach((links) => {
         const targetNode = typeof links[0].target === 'object' ? links[0].target : null;
         if (!targetNode || !targetNode.node) return;
@@ -845,11 +840,14 @@ export default function Subgraph() {
       .selectAll('div.member-circle')
       .data((d: ForceNode) => d.node.memberNodes || [])
       .join('div.member-circle')
-      .classed('not-clt-feature', (d) => d.feature_type !== 'cross layer transcoder')
+      .classed('not-clt-feature', (d) => d.feature_type !== 'cross layer transcoder' && d.feature_type !== 'lorsa')
+      .classed('is-error', (d) => d.feature_type === 'mlp reconstruction error' || d.feature_type === 'lorsa error')
+      .classed('is-lorsa', (d) => d.feature_type === 'lorsa')
+      .text((d) => (d.feature_type === 'lorsa' ? '▲' : ''))
       .st({
         marginLeft(d: CLTGraphNode, i: number) {
           // @ts-ignore
-          // eslint-disable-next-line
+
           const n = this.parentNode.childNodes.length;
           return n <= 4 ? 0 : i === 0 ? 0 : -((n - 4) * 8) / (n - 1);
         },
@@ -930,11 +928,10 @@ export default function Subgraph() {
           .select(spanSel.node().parentNode)
           .append('input')
           .at({ class: 'temp-edit', value: spanSel.text() })
-          // eslint-disable-next-line
+
           .on('blur', saveSupergroupLabel)
           .on('keydown', (saveEvent) => {
             if (saveEvent.key === 'Enter') {
-              // eslint-disable-next-line
               saveSupergroupLabel();
               input.node()?.blur();
             }
@@ -944,7 +941,6 @@ export default function Subgraph() {
         input.node()?.focus();
 
         function saveSupergroupLabel() {
-          // eslint-disable-next-line
           const idx = visState.subgraph?.supernodes.findIndex(([_, ...nodeIds]) =>
             nodeIds.every((id) => d.node.memberNodeIds?.includes(id)),
           );
@@ -955,7 +951,6 @@ export default function Subgraph() {
             // We need to create a new one because otherwise useEffect won't trigger
             const newSupernodes = visState.subgraph.supernodes.map((supernodeEntry, i) => {
               if (i === idx) {
-                // eslint-disable-next-line
                 const [_, ...restIds] = supernodeEntry;
                 return [newValue, ...restIds];
               }
@@ -981,7 +976,7 @@ export default function Subgraph() {
     // Get actual text height for each node
     nodeTextSel.each(function (d: ForceNode) {
       // @ts-ignore
-      // eslint-disable-next-line
+
       d.node.textHeight = this.getBoundingClientRect().height || -8;
     });
 
@@ -1068,7 +1063,7 @@ export default function Subgraph() {
     simulationRef.current?.on('tick', renderForce);
 
     // Cleanup function
-    // eslint-disable-next-line
+
     return () => {
       simulationRef.current?.stop();
     };
@@ -1137,7 +1132,7 @@ export default function Subgraph() {
     // Apply classes based on interaction state
     nodeSel
       .classed('clicked', (d: ForceNode) => d.node.nodeId === currentClickedId)
-      .classed('hovered', (d: ForceNode) => d.node.featureId === currentHoveredId)
+      .classed('hovered', (d: ForceNode) => d.node.nodeId === currentHoveredId)
       .classed(
         'grouping-selected', // This class should now be applied correctly
         (d: ForceNode) => visState.subgraph?.activeGrouping.selectedNodeIds.has(d.node.nodeId || '') || false,
@@ -1199,9 +1194,15 @@ export default function Subgraph() {
     // Apply styles based on the potentially updated tmpClickedLink property
     memberNodeSel
       .classed('clicked', (d: CLTGraphNode) => d.nodeId === currentClickedId)
-      .classed('hovered', (d: CLTGraphNode) => d.featureId === currentHoveredId)
-      .style('background', (d: CLTGraphNode) => d?.tmpClickedLink?.pctInputColor || '#fff')
-      .style('color', (d: CLTGraphNode) => bgColorToTextColor(d?.tmpClickedLink?.pctInputColor) || 'black');
+      .classed('hovered', (d: CLTGraphNode) => d.nodeId === currentHoveredId)
+      .style('background', (d: CLTGraphNode) =>
+        d.feature_type === 'lorsa' ? 'transparent' : d?.tmpClickedLink?.pctInputColor || '#fff',
+      )
+      .style('color', (d: CLTGraphNode) =>
+        d.feature_type === 'lorsa'
+          ? d?.tmpClickedLink?.pctInputColor || '#fff'
+          : bgColorToTextColor(d?.tmpClickedLink?.pctInputColor) || 'black',
+      );
 
     // NOTE: This effect intentionally avoids restarting the simulation or changing layout.
   }, [
@@ -1258,7 +1259,6 @@ export default function Subgraph() {
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keyup', handleKeyUp);
 
-    // eslint-disable-next-line
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('keyup', handleKeyUp);
@@ -1365,10 +1365,13 @@ export default function Subgraph() {
                 </div>
                 <div className="flex flex-row items-center justify-center gap-x-2">
                   <div className="font-medium text-slate-600">
-                    Graph: {graphScores.replacementScore?.toFixed(4) || 'N/A'}
+                    Graph: {graphScores.replacementScore >= 0 ? graphScores.replacementScore?.toFixed(4) : 'N/A'}
                   </div>
                   <div className="font-medium text-slate-600">
-                    Subgraph*: {visState.pinnedIds.length > 0 ? subgraphScores.replacementScore?.toFixed(4) : 'N/A'}
+                    Subgraph*:{' '}
+                    {visState.pinnedIds.length > 0 && subgraphScores.replacementScore >= 0
+                      ? subgraphScores.replacementScore?.toFixed(4)
+                      : 'N/A'}
                   </div>
                 </div>
               </div>
@@ -1400,10 +1403,13 @@ export default function Subgraph() {
                 </div>
                 <div className="flex flex-row items-center justify-center gap-x-2">
                   <div className="font-medium text-slate-500">
-                    Graph: {graphScores.completenessScore?.toFixed(4) || 'N/A'}
+                    Graph: {graphScores.completenessScore >= 0 ? graphScores.completenessScore?.toFixed(4) : 'N/A'}
                   </div>
                   <div className="font-medium text-slate-500">
-                    Subgraph*: {visState.pinnedIds.length > 0 ? subgraphScores.completenessScore?.toFixed(4) : 'N/A'}
+                    Subgraph*:{' '}
+                    {visState.pinnedIds.length > 0 && subgraphScores.completenessScore >= 0
+                      ? subgraphScores.completenessScore?.toFixed(4)
+                      : 'N/A'}
                   </div>
                 </div>
               </div>
