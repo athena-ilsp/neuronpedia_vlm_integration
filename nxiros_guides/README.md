@@ -69,6 +69,8 @@ creates an empty page for every feature:
 make xai-import FOLDER=qwen2.5-vl-3b-instruct EXPORT_ROOT=../sae_weights/converted
 ```
 
+The `Makefile` target runs `import_xai_release.py`, then `make source-set-add` (`source-set.ts`).
+
 ## 2. Image input in the inference server
 
 Code: `apps/inference/neuronpedia_inference/`
