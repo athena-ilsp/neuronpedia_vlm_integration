@@ -100,6 +100,7 @@
     }
    ],
    "counts": null,
+   "image": null,
    "tokens": [
     "<|endoftext|>",
     "The",
@@ -127,6 +128,7 @@
      5.59375
     ]
    },
+   "image": null,
    "tokens": [
     "The",
     " capital",
@@ -160,6 +162,7 @@
      10.526300430297852
     ]
    },
+   "image": null,
    "tokens": [
     "The",
     " capital",
@@ -233,6 +236,7 @@
    },
    "graph_replay": false,
    "hooks_available": true,
+   "image_input": false,
    "lens_token_limit": 1024,
    "max_num_results": 1000,
    "max_tokens": 4096,
